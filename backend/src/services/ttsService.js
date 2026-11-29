@@ -148,6 +148,7 @@ async function synthesize(text, opts = {}) {
   if (hit && hit.expiresAt > nowSec + 60) {
     return {
       urls: hit.urls,
+      chunks: hit.chunks || [normalized],
       voice: hit.voice,
       model: hit.model,
       cached: true,
@@ -158,7 +159,8 @@ async function synthesize(text, opts = {}) {
   const chunks = chunkText(normalized);
   const urls = [];
   let minExp = Number.MAX_SAFE_INTEGER;
-  for (const chunk of chunks) {
+  for (let i = 0; i < chunks.length; i++) {
+    const chunk = chunks[i];
     const { url, expiresAt } = await synthesizeOne(chunk, {
       voice,
       languageType,
@@ -166,11 +168,15 @@ async function synthesize(text, opts = {}) {
     });
     urls.push(url);
     if (expiresAt > 0) minExp = Math.min(minExp, expiresAt);
+    // 多段时略停，降低百炼限流概率
+    if (i < chunks.length - 1) {
+      await new Promise((r) => setTimeout(r, 200));
+    }
   }
 
   const expiresAt =
     minExp === Number.MAX_SAFE_INTEGER ? nowSec + 3600 : minExp;
-  cache.set(key, { urls, expiresAt, voice, model });
+  cache.set(key, { urls, chunks, expiresAt, voice, model });
 
   // 简单防涨：超过 200 条清一半最旧的（Map 插入序）
   if (cache.size > 200) {
@@ -181,7 +187,7 @@ async function synthesize(text, opts = {}) {
     }
   }
 
-  return { urls, voice, model, cached: false, expiresAt };
+  return { urls, chunks, voice, model, cached: false, expiresAt };
 }
 
 module.exports = { synthesize, chunkText };

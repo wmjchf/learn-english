@@ -8,33 +8,41 @@ class ZhMarkedText extends StatelessWidget {
     this.extraHighlights = const [],
     this.fontSize = 15,
     this.color = const Color(0xFF334155),
+    this.dimmed = false,
   });
 
   final String text;
   final List<String> extraHighlights;
   final double fontSize;
   final Color color;
+  /// 朗读未到本句时灰度。
+  final bool dimmed;
 
   static const _hlBg = Color(0xFFFFF3C4);
   static const _hlFg = Color(0xFF8A5A00);
 
   @override
   Widget build(BuildContext context) {
-    final spans = _buildSpans(text, extraHighlights);
+    final base = dimmed ? const Color(0xFFB8C0CC) : color;
+    final spans = _buildSpans(text, extraHighlights, dimmed: dimmed);
     if (spans.isEmpty) return const SizedBox.shrink();
     return Text.rich(
       TextSpan(
         style: TextStyle(
           fontSize: fontSize,
           height: 1.55,
-          color: color,
+          color: base,
         ),
         children: spans,
       ),
     );
   }
 
-  static List<InlineSpan> _buildSpans(String raw, List<String> extras) {
+  static List<InlineSpan> _buildSpans(
+    String raw,
+    List<String> extras, {
+    bool dimmed = false,
+  }) {
     final marked = <_Seg>[];
     final re = RegExp(r'【([^】]+)】');
     var start = 0;
@@ -62,15 +70,19 @@ class ZhMarkedText extends StatelessWidget {
     final out = <InlineSpan>[];
     for (final seg in marked) {
       if (seg.hl || phrases.isEmpty) {
-        out.add(_span(seg.text, seg.hl));
+        out.add(_span(seg.text, seg.hl, dimmed: dimmed));
         continue;
       }
-      out.addAll(_highlightPhrases(seg.text, phrases));
+      out.addAll(_highlightPhrases(seg.text, phrases, dimmed: dimmed));
     }
     return out;
   }
 
-  static List<InlineSpan> _highlightPhrases(String text, List<String> phrases) {
+  static List<InlineSpan> _highlightPhrases(
+    String text,
+    List<String> phrases, {
+    bool dimmed = false,
+  }) {
     if (text.isEmpty) return const [];
     var bestStart = -1;
     var bestLen = 0;
@@ -87,19 +99,28 @@ class ZhMarkedText extends StatelessWidget {
       }
     }
     if (best == null || bestStart < 0) {
-      return [_span(text, false)];
+      return [_span(text, false, dimmed: dimmed)];
     }
     return [
-      if (bestStart > 0) ..._highlightPhrases(text.substring(0, bestStart), phrases),
-      _span(best, true),
+      if (bestStart > 0)
+        ..._highlightPhrases(
+          text.substring(0, bestStart),
+          phrases,
+          dimmed: dimmed,
+        ),
+      _span(best, true, dimmed: dimmed),
       if (bestStart + bestLen < text.length)
-        ..._highlightPhrases(text.substring(bestStart + bestLen), phrases),
+        ..._highlightPhrases(
+          text.substring(bestStart + bestLen),
+          phrases,
+          dimmed: dimmed,
+        ),
     ];
   }
 
-  static InlineSpan _span(String text, bool hl) {
+  static InlineSpan _span(String text, bool hl, {bool dimmed = false}) {
     if (text.isEmpty) return const TextSpan(text: '');
-    if (!hl) return TextSpan(text: text);
+    if (!hl || dimmed) return TextSpan(text: text);
     return TextSpan(
       text: text,
       style: const TextStyle(

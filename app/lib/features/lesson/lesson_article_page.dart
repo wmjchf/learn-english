@@ -6,6 +6,7 @@ import 'package:app_starter/features/lesson/lesson_models.dart';
 import 'package:app_starter/features/lesson/lesson_repository.dart';
 import 'package:app_starter/features/lesson/lesson_tts.dart';
 import 'package:app_starter/features/lesson/sentence_cloze.dart';
+import 'package:app_starter/features/lesson/sentence_pairs.dart';
 import 'package:app_starter/features/lesson/word_repository.dart';
 import 'package:app_starter/features/lesson/widgets/lesson_generating_view.dart';
 import 'package:app_starter/features/lesson/widgets/token_text.dart';
@@ -49,7 +50,6 @@ class _LessonArticlePageState extends State<LessonArticlePage> {
   Lesson? _lesson;
   bool _loading = true;
   String? _error;
-  bool _zhExpanded = true;
   final Set<String> _known = {};
   final Set<String> _tempHl = {};
   late final Set<String> _focus = {
@@ -61,6 +61,8 @@ class _LessonArticlePageState extends State<LessonArticlePage> {
   bool _walkingWords = false;
   /// 过词时底部单词卡约占屏高比例（与 walkthrough maxHeight 对齐）
   static const _walkSheetFraction = 0.58;
+
+  List<ArticleSentencePair> _pairs = const [];
 
   static const _bg = Color(0xFFF5F6F8);
   static const _blue = Color(0xFF7AC70C);
@@ -76,19 +78,69 @@ class _LessonArticlePageState extends State<LessonArticlePage> {
   @override
   void initState() {
     super.initState();
+    _tts.addListener(_onTts);
     _boot();
   }
 
   @override
   void dispose() {
+    _tts.removeListener(_onTts);
     _scrollController.dispose();
     _tts.dispose();
     super.dispose();
   }
 
+  void _onTts() {
+    if (mounted) setState(() {});
+  }
+
+  void _preparePairs(Lesson lesson) {
+    final article = lesson.content.article;
+    _pairs = buildArticleSentencePairs(
+      zhPlain: article.zhDisplay,
+      enTokens: article.enTokens,
+    );
+  }
+
+  /// 朗读中：按句音频进度灰度；空闲时 null = 全部正常。
+  int? get _revealUpTo => _tts.revealCharUpTo;
+
+  List<LessonTtsSegment> _speechSegments() {
+    return _pairs
+        .where((p) => p.enTokens.isNotEmpty && p.charEnd > p.charStart)
+        .map(
+          (p) => LessonTtsSegment(
+            text: p.enText,
+            charStart: p.charStart,
+            charEnd: p.charEnd,
+          ),
+        )
+        .toList();
+  }
+
+  Future<void> _togglePlay() async {
+    final segments = _speechSegments();
+    if (segments.isEmpty) {
+      AppToast.show(context, '暂无英文可朗读');
+      return;
+    }
+    final sessionKey = segments.map((s) => s.text).join(' ');
+    if (_tts.isSessionFor(sessionKey)) {
+      if (_tts.isLoading) return;
+      await _tts.togglePause();
+      return;
+    }
+    await _tts.speakSegments(segments);
+    if (!mounted) return;
+    if (_tts.error != null) {
+      AppToast.show(context, _tts.error!);
+    }
+  }
+
   Future<void> _boot() async {
     if (widget.lesson != null) {
       _rebuildLemmaKeys(widget.lesson!);
+      _preparePairs(widget.lesson!);
       setState(() {
         _lesson = widget.lesson;
         _loading = false;
@@ -106,6 +158,7 @@ class _LessonArticlePageState extends State<LessonArticlePage> {
       }
       if (!mounted) return;
       _rebuildLemmaKeys(lesson);
+      _preparePairs(lesson);
       setState(() {
         _lesson = lesson;
         _loading = false;
@@ -156,7 +209,6 @@ class _LessonArticlePageState extends State<LessonArticlePage> {
       if (!mounted) return;
       setState(() {
         _walkingWords = true;
-        _zhExpanded = false;
         _focus
           ..clear()
           ..add(keyLemma);
@@ -217,7 +269,6 @@ class _LessonArticlePageState extends State<LessonArticlePage> {
     if (!mounted) return;
     setState(() {
       _walkingWords = false;
-      _zhExpanded = true;
       _focus
         ..clear()
         ..addAll({
@@ -301,6 +352,7 @@ class _LessonArticlePageState extends State<LessonArticlePage> {
       AppToast.show(context, '暂无目标词');
       return;
     }
+    await _tts.stop();
     final completed = await showLessonWordWalkthrough(
       context: context,
       content: lesson.content,
@@ -382,6 +434,81 @@ class _LessonArticlePageState extends State<LessonArticlePage> {
             : _buildBody(),
       ),
     );
+  }
+
+  List<Widget> _buildSentenceBlocks() {
+    final reveal = _revealUpTo;
+    if (_pairs.isEmpty) {
+      final article = _lesson!.content.article;
+      return [
+        const SizedBox(height: 10),
+        TokenText(
+          tokens: article.enTokens,
+          onTap: _onToken,
+          knownLemmas: _known,
+          tempHighlightLemmas: _tempHl,
+          focusLemmas: _focus,
+          lemmaKeys: _lemmaKeys,
+          fontSize: 17,
+          revealUpTo: reveal,
+        ),
+      ];
+    }
+
+    final out = <Widget>[];
+    // 每个 lemma 的 GlobalKey 只能挂一次，否则分句 TokenText 会报 Multiple GlobalKey
+    final claimedLemmas = <String>{};
+    for (var i = 0; i < _pairs.length; i++) {
+      final pair = _pairs[i];
+      final zhUnread =
+          reveal != null && pair.enTokens.isNotEmpty && pair.charStart >= reveal;
+      out.add(const SizedBox(height: 14));
+      if (!_walkingWords && pair.zh.isNotEmpty) {
+        out.add(
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: _zhBg,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: _cardBorder),
+            ),
+            child: ZhMarkedText(
+              text: pair.zh,
+              fontSize: 15,
+              dimmed: zhUnread,
+            ),
+          ),
+        );
+        out.add(const SizedBox(height: 8));
+      }
+      if (pair.enTokens.isNotEmpty) {
+        final keysForPair = <String, GlobalKey>{};
+        for (final t in pair.enTokens) {
+          final lemma = t.lemma.toLowerCase();
+          if (lemma.isEmpty) continue;
+          final gKey = _lemmaKeys[lemma];
+          if (gKey == null) continue;
+          if (claimedLemmas.add(lemma)) {
+            keysForPair[lemma] = gKey;
+          }
+        }
+        out.add(
+          TokenText(
+            tokens: pair.enTokens,
+            onTap: _onToken,
+            knownLemmas: _known,
+            tempHighlightLemmas: _tempHl,
+            focusLemmas: _focus,
+            lemmaKeys: keysForPair.isEmpty ? null : keysForPair,
+            fontSize: 17,
+            revealUpTo: reveal,
+            charOffset: pair.charStart,
+          ),
+        );
+      }
+    }
+    return out;
   }
 
   Widget _buildBody() {
@@ -528,84 +655,35 @@ class _LessonArticlePageState extends State<LessonArticlePage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      '📖 短文：${article.titleDisplay(fallbackZh: lesson.theme)}',
-                      style: const TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                        color: _text,
-                        height: 20 / 15,
-                      ),
-                    ),
-                    // 顺序：导读（上方场景块）→ 中文翻译 → 英文
-                    if (article.zhDisplay.isNotEmpty && !_walkingWords) ...[
-                      const SizedBox(height: 10),
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 10,
-                        ),
-                        decoration: BoxDecoration(
-                          color: _zhBg,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: _cardBorder),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                const Expanded(
-                                  child: Text(
-                                    '中文翻译',
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w700,
-                                      color: _blue,
-                                      height: 18 / 13,
-                                    ),
-                                  ),
-                                ),
-                                GestureDetector(
-                                  onTap: withHaptic(
-                                    () => setState(
-                                      () => _zhExpanded = !_zhExpanded,
-                                    ),
-                                  ),
-                                  child: Text(
-                                    _zhExpanded ? '收起' : '展开',
-                                    style: const TextStyle(
-                                      fontSize: 13,
-                                      color: _muted,
-                                      height: 18 / 13,
-                                    ),
-                                  ),
-                                ),
-                              ],
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            '📖 短文：${article.titleDisplay(fallbackZh: lesson.theme)}',
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                              color: _text,
+                              height: 20 / 15,
                             ),
-                            if (_zhExpanded) ...[
-                              const SizedBox(height: 6),
-                              ZhMarkedText(
-                                text: article.zhDisplay,
-                                fontSize: 16,
-                                // 中文高亮只认成文注入的【】（由 targetZh 映射生成），不用释义扫字
-                              ),
-                            ],
-                          ],
+                          ),
                         ),
+                        if (!_walkingWords)
+                          _PlayButton(
+                            phase: _tts.phase,
+                            onTap: _togglePlay,
+                          ),
+                      ],
+                    ),
+                    if (_tts.isLoading) ...[
+                      const SizedBox(height: 8),
+                      const Text(
+                        '正在准备朗读…',
+                        style: TextStyle(fontSize: 12, color: _muted),
                       ),
                     ],
-                    const SizedBox(height: 10),
-                    TokenText(
-                      tokens: article.enTokens,
-                      onTap: _onToken,
-                      knownLemmas: _known,
-                      tempHighlightLemmas: _tempHl,
-                      focusLemmas: _focus,
-                      lemmaKeys: _lemmaKeys,
-                      fontSize: 17,
-                    ),
+                    // 一句中文 → 一句英文；过词时只留英文
+                    ..._buildSentenceBlocks(),
                   ],
                 ),
               ),
@@ -637,6 +715,56 @@ class _LessonArticlePageState extends State<LessonArticlePage> {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _PlayButton extends StatelessWidget {
+  const _PlayButton({required this.phase, required this.onTap});
+
+  final LessonTtsPhase phase;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final IconData icon;
+    final String tip;
+    switch (phase) {
+      case LessonTtsPhase.loading:
+        icon = Icons.hourglass_empty;
+        tip = '准备中';
+      case LessonTtsPhase.playing:
+        icon = Icons.pause_circle_filled;
+        tip = '暂停';
+      case LessonTtsPhase.paused:
+        icon = Icons.play_circle_filled;
+        tip = '继续';
+      case LessonTtsPhase.idle:
+        icon = Icons.volume_up_rounded;
+        tip = '朗读';
+    }
+    return Tooltip(
+      message: tip,
+      child: InkWell(
+        onTap: withHaptic(onTap),
+        borderRadius: BorderRadius.circular(20),
+        child: Padding(
+          padding: const EdgeInsets.all(4),
+          child: phase == LessonTtsPhase.loading
+              ? const SizedBox(
+                  width: 28,
+                  height: 28,
+                  child: Padding(
+                    padding: EdgeInsets.all(4),
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Color(0xFF7AC70C),
+                    ),
+                  ),
+                )
+              : Icon(icon, size: 28, color: const Color(0xFF7AC70C)),
+        ),
+      ),
     );
   }
 }
