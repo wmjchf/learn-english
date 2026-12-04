@@ -8,7 +8,7 @@ import 'package:app_starter/features/lesson/widgets/lexicon_extras.dart';
 import 'package:app_starter/core/ui/app_buttons.dart';
 import 'package:app_starter/core/ui/app_haptics.dart';
 
-/// 按短文出现顺序收集目标词；未入文的目标词补在末尾。
+/// 按短文出现顺序收集目标词（只过文中出现过的；未入文的不进过词，避免文已结束还在刷）。
 List<LessonToken> orderedTargetTokens(LessonContent content) {
   final targetSet = {
     for (final raw in content.targetLemmas)
@@ -30,12 +30,6 @@ List<LessonToken> orderedTargetTokens(LessonContent content) {
         isReview: t.isReview,
       ),
     );
-  }
-
-  for (final raw in content.targetLemmas) {
-    final lemma = raw.trim().toLowerCase();
-    if (lemma.isEmpty || !seen.add(lemma)) continue;
-    out.add(LessonToken(surface: raw.trim(), lemma: lemma, isTarget: true));
   }
   return out;
 }

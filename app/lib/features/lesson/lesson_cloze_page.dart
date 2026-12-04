@@ -555,69 +555,90 @@ class _LessonClozePageState extends State<LessonClozePage> {
                                 ),
                               ),
                             ),
-                          TextField(
-                            key: ValueKey('cloze-$_round-$_index-$i'),
-                            controller: _controllers[i],
-                            focusNode: _foci[i],
-                            autocorrect: false,
-                            enableSuggestions: false,
-                            enableIMEPersonalizedLearning: false,
-                            readOnly: _submitting || _advancing || _judged,
-                            keyboardType: TextInputType.visiblePassword,
-                            textCapitalization: TextCapitalization.none,
-                            textInputAction: i < page.blanks.length - 1
-                                ? TextInputAction.next
-                                : TextInputAction.done,
-                            onTap: _ensureQuestionVisible,
-                            onSubmitted: (_) {
-                              if (_judged) {
-                                _onCta();
-                                return;
-                              }
-                              // 多空：键盘继续 / next → 下一空；最后一空才校验
-                              if (i < page.blanks.length - 1) {
-                                _foci[i + 1].requestFocus();
-                                _ensureQuestionVisible();
-                                return;
-                              }
-                              _onCta();
-                            },
-                            decoration: InputDecoration(
-                              hintText: multi ? '拼写第 ${i + 1} 个词' : '拼写英文',
-                              filled: true,
-                              fillColor: result == true
+                          Builder(
+                            builder: (_) {
+                              // 多空时按空格分别上色：对=绿，错=红（不再整句同色边框）
+                              final blankOk =
+                                  result != null && _blankMatches(i);
+                              final blankBad =
+                                  result == false && !_blankMatches(i);
+                              final boxColor = blankOk
+                                  ? _ok
+                                  : blankBad
+                                      ? _bad
+                                      : _border;
+                              final fillColor = blankOk
                                   ? _okSoft
-                                  : result == false && !_blankMatches(i)
+                                  : blankBad
                                       ? _badSoft
-                                      : const Color(0xFFF8FAFC),
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(10),
-                                borderSide: BorderSide(
-                                  color: result == null
-                                      ? _border
-                                      : (result ? _ok : _bad),
+                                      : const Color(0xFFF8FAFC);
+                              return TextField(
+                                key: ValueKey('cloze-$_round-$_index-$i'),
+                                controller: _controllers[i],
+                                focusNode: _foci[i],
+                                autocorrect: false,
+                                enableSuggestions: false,
+                                enableIMEPersonalizedLearning: false,
+                                readOnly:
+                                    _submitting || _advancing || _judged,
+                                keyboardType: TextInputType.visiblePassword,
+                                textCapitalization: TextCapitalization.none,
+                                textInputAction: i < page.blanks.length - 1
+                                    ? TextInputAction.next
+                                    : TextInputAction.done,
+                                onTap: _ensureQuestionVisible,
+                                onSubmitted: (_) {
+                                  if (_judged) {
+                                    _onCta();
+                                    return;
+                                  }
+                                  // 多空：键盘继续 / next → 下一空；最后一空才校验
+                                  if (i < page.blanks.length - 1) {
+                                    _foci[i + 1].requestFocus();
+                                    _ensureQuestionVisible();
+                                    return;
+                                  }
+                                  _onCta();
+                                },
+                                decoration: InputDecoration(
+                                  hintText:
+                                      multi ? '拼写第 ${i + 1} 个词' : '拼写英文',
+                                  filled: true,
+                                  fillColor: fillColor,
+                                  border: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(10),
+                                    borderSide: BorderSide(color: boxColor),
+                                  ),
+                                  enabledBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(10),
+                                    borderSide: BorderSide(
+                                      color: boxColor,
+                                      width: blankOk || blankBad ? 1.5 : 1,
+                                    ),
+                                  ),
+                                  disabledBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(10),
+                                    borderSide: BorderSide(
+                                      color: boxColor,
+                                      width: blankOk || blankBad ? 1.5 : 1,
+                                    ),
+                                  ),
+                                  focusedBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(10),
+                                    borderSide: BorderSide(
+                                      color: blankBad
+                                          ? _bad
+                                          : (blankOk ? _ok : _blue),
+                                      width: 1.5,
+                                    ),
+                                  ),
+                                  contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 12,
+                                  ),
                                 ),
-                              ),
-                              enabledBorder: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(10),
-                                borderSide: BorderSide(
-                                  color: result == null
-                                      ? _border
-                                      : (result ? _ok : _bad),
-                                ),
-                              ),
-                              focusedBorder: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(10),
-                                borderSide: BorderSide(
-                                  color: result == false ? _bad : _blue,
-                                  width: 1.5,
-                                ),
-                              ),
-                              contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 12,
-                              ),
-                            ),
+                              );
+                            },
                           ),
                         ],
                         if (showAnswer) ...[

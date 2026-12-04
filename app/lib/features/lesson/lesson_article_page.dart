@@ -463,25 +463,7 @@ class _LessonArticlePageState extends State<LessonArticlePage> {
       final zhUnread =
           reveal != null && pair.enTokens.isNotEmpty && pair.charStart >= reveal;
       out.add(const SizedBox(height: 14));
-      if (!_walkingWords && pair.zh.isNotEmpty) {
-        out.add(
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              color: _zhBg,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: _cardBorder),
-            ),
-            child: ZhMarkedText(
-              text: pair.zh,
-              fontSize: 15,
-              dimmed: zhUnread,
-            ),
-          ),
-        );
-        out.add(const SizedBox(height: 8));
-      }
+      // 一句一组：英文在上，中文在下
       if (pair.enTokens.isNotEmpty) {
         final keysForPair = <String, GlobalKey>{};
         for (final t in pair.enTokens) {
@@ -504,6 +486,25 @@ class _LessonArticlePageState extends State<LessonArticlePage> {
             fontSize: 17,
             revealUpTo: reveal,
             charOffset: pair.charStart,
+          ),
+        );
+      }
+      if (pair.zh.isNotEmpty) {
+        if (pair.enTokens.isNotEmpty) out.add(const SizedBox(height: 8));
+        out.add(
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: _zhBg,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: _cardBorder),
+            ),
+            child: ZhMarkedText(
+              text: pair.zh,
+              fontSize: 15,
+              dimmed: zhUnread,
+            ),
           ),
         );
       }
