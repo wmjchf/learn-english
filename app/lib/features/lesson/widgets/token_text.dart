@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:app_starter/core/ui/app_haptics.dart';
+import 'package:app_starter/features/lesson/lemma_match.dart';
 import 'package:app_starter/features/lesson/lesson_models.dart';
 
 typedef TokenTap = void Function(LessonToken token);
@@ -67,14 +68,14 @@ class TokenText extends StatelessWidget {
         ?leading,
         ...List.generate(tokens.length, (i) {
           final t = tokens[i];
-          final lemma = t.lemma.toLowerCase();
+          final lemma = cleanLemma(t.lemma.isNotEmpty ? t.lemma : t.surface);
           final isPunct = _isPunct(t.surface);
           final showFocus =
-              t.lemma.isNotEmpty && focusLemmas.contains(lemma);
+              lemma.isNotEmpty && lemmaKnown(lemma, focusLemmas);
           final showTarget = t.isTarget &&
-              !knownLemmas.contains(lemma) &&
-              t.lemma.isNotEmpty;
-          final showTemp = tempHighlightLemmas.contains(lemma);
+              !lemmaKnown(lemma, knownLemmas) &&
+              lemma.isNotEmpty;
+          final showTemp = lemmaKnown(lemma, tempHighlightLemmas);
           final highlight = showTarget || showTemp;
           final unread =
               revealUpTo != null && starts[i] >= revealUpTo!;

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:app_starter/core/network/api_client.dart';
+import 'package:app_starter/features/lesson/lemma_match.dart';
 import 'package:app_starter/features/lesson/lesson_models.dart';
 import 'package:app_starter/features/lesson/lesson_tts.dart';
 import 'package:app_starter/features/lesson/lexicon_service.dart';
@@ -8,24 +9,26 @@ import 'package:app_starter/features/lesson/widgets/lexicon_extras.dart';
 import 'package:app_starter/core/ui/app_buttons.dart';
 import 'package:app_starter/core/ui/app_haptics.dart';
 
-/// 按短文出现顺序收集目标词（只过文中出现过的；未入文的不进过词，避免文已结束还在刷）。
+/// 按短文出现顺序收集目标词（只过文中高亮过的；屈折形按原形归并）。
 List<LessonToken> orderedTargetTokens(LessonContent content) {
-  final targetSet = {
-    for (final raw in content.targetLemmas)
-      raw.trim().toLowerCase(),
-  }..removeWhere((e) => e.isEmpty);
-
+  final targetSet = targetLemmaSet(content.targetLemmas);
   final seen = <String>{};
   final out = <LessonToken>[];
 
   for (final t in content.article.enTokens) {
-    final lemma = t.lemma.trim().toLowerCase();
-    if (lemma.isEmpty || !targetSet.contains(lemma)) continue;
-    if (!seen.add(lemma)) continue;
+    final rawLemma = cleanLemma(t.lemma.isNotEmpty ? t.lemma : t.surface);
+    // 文中黄底：isTarget；或 lemma/屈折能对上 targetLemmas
+    final inArticleTarget =
+        t.isTarget || matchesTargetLemma(rawLemma, targetSet);
+    if (!inArticleTarget || rawLemma.isEmpty) continue;
+
+    final canonical = canonicalTargetLemma(rawLemma, content.targetLemmas);
+    if (!seen.add(canonical)) continue;
+
     out.add(
       LessonToken(
         surface: t.surface.replaceAll(RegExp(r"[.,!?;:—]$"), ''),
-        lemma: lemma,
+        lemma: canonical,
         isTarget: true,
         isReview: t.isReview,
       ),

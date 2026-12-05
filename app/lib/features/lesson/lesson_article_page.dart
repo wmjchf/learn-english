@@ -5,6 +5,7 @@ import 'package:app_starter/features/lesson/lesson_cloze_page.dart';
 import 'package:app_starter/features/lesson/lesson_models.dart';
 import 'package:app_starter/features/lesson/lesson_repository.dart';
 import 'package:app_starter/features/lesson/lesson_tts.dart';
+import 'package:app_starter/features/lesson/lemma_match.dart';
 import 'package:app_starter/features/lesson/sentence_cloze.dart';
 import 'package:app_starter/features/lesson/sentence_pairs.dart';
 import 'package:app_starter/features/lesson/word_repository.dart';
@@ -188,30 +189,47 @@ class _LessonArticlePageState extends State<LessonArticlePage> {
 
   void _rebuildLemmaKeys(Lesson lesson) {
     _lemmaKeys.clear();
+    final targets = targetLemmaSet(lesson.content.targetLemmas);
     for (final t in lesson.content.article.enTokens) {
-      final lemma = t.lemma.trim().toLowerCase();
+      final lemma = cleanLemma(t.lemma.isNotEmpty ? t.lemma : t.surface);
       if (lemma.isEmpty) continue;
-      if (t.isTarget || lesson.content.targetLemmas.any((e) => e.toLowerCase() == lemma)) {
-        _lemmaKeys.putIfAbsent(lemma, GlobalKey.new);
+      if (t.isTarget || matchesTargetLemma(lemma, targets)) {
+        // 文中 token 的 lemma（可能是屈折形）与原形共用一把 key，方便过词定位
+        final canonical = canonicalTargetLemma(lemma, lesson.content.targetLemmas);
+        final key = _lemmaKeys.putIfAbsent(canonical, GlobalKey.new);
+        _lemmaKeys.putIfAbsent(lemma, () => key);
       }
     }
     for (final raw in lesson.content.targetLemmas) {
-      final lemma = raw.trim().toLowerCase();
+      final lemma = cleanLemma(raw);
       if (lemma.isEmpty) continue;
       _lemmaKeys.putIfAbsent(lemma, GlobalKey.new);
     }
   }
 
   void _scrollToLemma(String lemma) {
-    final keyLemma = lemma.trim().toLowerCase();
+    final keyLemma = cleanLemma(lemma);
     if (keyLemma.isEmpty) return;
+    // 过词传原形时，文中可能是屈折形：聚焦/滚动两边都要认
+    final focusSet = <String>{keyLemma};
+    final lesson = _lesson;
+    if (lesson != null) {
+      for (final t in lesson.content.article.enTokens) {
+        final l = cleanLemma(t.lemma.isNotEmpty ? t.lemma : t.surface);
+        if (l.isEmpty) continue;
+        if (l == keyLemma ||
+            canonicalTargetLemma(l, lesson.content.targetLemmas) == keyLemma) {
+          focusSet.add(l);
+        }
+      }
+    }
     void apply() {
       if (!mounted) return;
       setState(() {
         _walkingWords = true;
         _focus
           ..clear()
-          ..add(keyLemma);
+          ..addAll(focusSet);
       });
       // 等场景/中译收起、focus 重建后再量位置强制滚动
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -467,13 +485,16 @@ class _LessonArticlePageState extends State<LessonArticlePage> {
       if (pair.enTokens.isNotEmpty) {
         final keysForPair = <String, GlobalKey>{};
         for (final t in pair.enTokens) {
-          final lemma = t.lemma.toLowerCase();
+          final lemma = cleanLemma(t.lemma.isNotEmpty ? t.lemma : t.surface);
           if (lemma.isEmpty) continue;
-          final gKey = _lemmaKeys[lemma];
+          final canonical =
+              canonicalTargetLemma(lemma, _lesson!.content.targetLemmas);
+          final gKey = _lemmaKeys[canonical] ?? _lemmaKeys[lemma];
           if (gKey == null) continue;
-          if (claimedLemmas.add(lemma)) {
-            keysForPair[lemma] = gKey;
-          }
+          // 同一原形只挂一次 key（屈折形共享）
+          if (!claimedLemmas.add(canonical)) continue;
+          keysForPair[lemma] = gKey;
+          keysForPair[canonical] = gKey;
         }
         out.add(
           TokenText(
