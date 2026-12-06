@@ -3,9 +3,9 @@ const DEFAULT_MINUTES = 20;
 /** 基准：约 8 分钟写进一篇约 12 个目标词 */
 const WORDS_PER_LESSON = 12;
 const MINUTES_PER_LESSON = 8;
-/** 单篇目标词区间（按每日时间缩放后夹紧；上限兼顾成文质量） */
+/** 单篇目标词区间（按每日时间缩放后夹紧；上限覆盖 60 分钟档 ≈90 词） */
 const MIN_TARGETS_PER_LESSON = 8;
-const MAX_TARGETS_PER_LESSON = 30;
+const MAX_TARGETS_PER_LESSON = 90;
 
 /** 按能力水平粗估「已知词」占比（无词库命中抽样前的 MVP） */
 const KNOWN_RATIO = {
@@ -33,7 +33,7 @@ function dailyWordsFromMinutes(minutes) {
 
 /**
  * 按每日投入分钟算「一篇日课」目标词数；与成文选词同口径。
- * raw = minutes/8*12，再夹到 8–20。
+ * raw = minutes/8*12，再夹到 8–90。
  */
 function targetCountFromMinutes(minutes) {
   const m = Math.max(1, Number(minutes) || DEFAULT_MINUTES);

@@ -580,8 +580,8 @@ function validateLesson(lesson, { avoidThemes = [] } = {}) {
 async function generateOnce(ctx) {
   const prompt = buildPrompt(ctx);
   const n = (ctx.targetLemmas || []).length || 12;
-  // 目标词增多后中英全文 + targetZh 易超旧 1400 上限，按词数放大
-  const maxTokens = Math.min(8192, 2200 + n * 100);
+  // 目标词增多后中英全文 + targetZh 易超旧上限，按词数放大（60 分≈90 词需更高顶）
+  const maxTokens = Math.min(12288, 2200 + n * 100);
   const result = await chatCompletion({
     messages: [
       {
@@ -700,7 +700,7 @@ async function generateLessonForUser(
   const level = profile.generationLevel || profile.abilityLevel || 'B1';
   const minutes =
     plan?.dailyMinutes || profile.dailyMinutes || DEFAULT_MINUTES;
-  // 与计划预估同口径：minutes/8*12，夹到 8–30
+  // 与计划预估同口径：minutes/8*12，夹到 8–90
   const desired =
     targetCount != null && Number(targetCount) > 0
       ? Math.round(Number(targetCount))
