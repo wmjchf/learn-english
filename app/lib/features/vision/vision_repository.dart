@@ -55,7 +55,8 @@ class VisionObject {
     final en = (json?['en'] as String? ?? '').trim();
     final lemma = (json?['lemma'] as String? ?? en).trim();
     VisionBBox? bbox;
-    final rawBox = json?['bbox'] ?? json?['box'];
+    final rawBox =
+        json?['bbox_2d'] ?? json?['bbox2d'] ?? json?['bbox'] ?? json?['box'];
     if (rawBox != null) {
       final b = VisionBBox.fromJson(rawBox);
       if (b.x2 > b.x1 && b.y2 > b.y1) bbox = b;

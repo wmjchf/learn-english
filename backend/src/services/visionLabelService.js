@@ -1,7 +1,7 @@
 const config = require('../config');
 const { chatCompletion, parseJsonContent } = require('./llmClient');
 
-const MAX_OBJECTS = 10;
+const MAX_OBJECTS = 8;
 const MAX_IMAGE_CHARS = 6_000_000; // ~4.5MB base64
 
 function normalizeMime(raw) {
@@ -39,7 +39,8 @@ function clamp01(n) {
 }
 
 /**
- * 归一化框到 0–1 的 {x1,y1,x2,y2}。兼容 0–1 / 0–100 / 0–1000 / xywh。
+ * Qwen3-VL 原生空间是 0–1000 的 bbox_2d；也兼容 0–1 / xywh。
+ * 统一成相对整图 0–1 的 {x1,y1,x2,y2}。
  */
 function normalizeBBox(raw) {
   let nums = null;
@@ -64,13 +65,10 @@ function normalizeBBox(raw) {
   if (!nums || nums.some((n) => !Number.isFinite(n))) return null;
 
   let [a, b, c, d] = nums;
-  const max = Math.max(a, b, c, d);
-  if (max > 1.5 && max <= 100.5) {
-    a /= 100;
-    b /= 100;
-    c /= 100;
-    d /= 100;
-  } else if (max > 100.5) {
+  const maxAbs = Math.max(Math.abs(a), Math.abs(b), Math.abs(c), Math.abs(d));
+
+  // Qwen3-VL 训练格式：0–1000 整数框
+  if (maxAbs > 1.5) {
     a /= 1000;
     b /= 1000;
     c /= 1000;
@@ -81,15 +79,35 @@ function normalizeBBox(raw) {
   let y1 = clamp01(Math.min(b, d));
   let x2 = clamp01(Math.max(a, c));
   let y2 = clamp01(Math.max(b, d));
-  if (x2 - x1 < 0.02) {
-    x1 = clamp01(x1 - 0.03);
-    x2 = clamp01(x2 + 0.03);
+
+  // 过小框略放大，避免点不到
+  if (x2 - x1 < 0.03) {
+    const mid = (x1 + x2) / 2;
+    x1 = clamp01(mid - 0.04);
+    x2 = clamp01(mid + 0.04);
   }
-  if (y2 - y1 < 0.02) {
-    y1 = clamp01(y1 - 0.03);
-    y2 = clamp01(y2 + 0.03);
+  if (y2 - y1 < 0.03) {
+    const mid = (y1 + y2) / 2;
+    y1 = clamp01(mid - 0.04);
+    y2 = clamp01(mid + 0.04);
   }
+
+  // 几乎铺满整图的框通常是胡说，丢掉
+  if (x2 - x1 > 0.92 && y2 - y1 > 0.92) return null;
+
   return { x1, y1, x2, y2 };
+}
+
+function pickRawBBox(item) {
+  return (
+    item?.bbox_2d ||
+    item?.bbox2d ||
+    item?.bbox ||
+    item?.box ||
+    item?.bounding_box ||
+    item?.boundingBox ||
+    null
+  );
 }
 
 /**
@@ -122,25 +140,30 @@ async function labelObjects({ imageBase64, mimeType } = {}) {
   const mime = normalizeMime(mimeType || parsed.mime || 'image/jpeg');
   const dataUrl = `data:${mime};base64,${b64}`;
 
-  const prompt = `你是英语学习助手。请识别照片里清晰可见、适合学英语的物体/物品（不要抽象概念、不要纯文字 OCR、不要人物姓名）。
+  // 用 Qwen3-VL 原生 grounding 格式（bbox_2d / 0–1000），比 0–1 小数准很多
+  const prompt = `Locate concrete physical objects in this photo for English learners.
 
-规则：
-1. 最多 ${MAX_OBJECTS} 个，按显眼程度排序
-2. en 用常见可学英文词（名词为主，小写；短语用空格，如 "coffee cup"）
-3. zh 给简洁中文译名
-4. bbox 必须给物体在图中的位置，格式 [x1,y1,x2,y2]，均为相对整图的 0~1 小数（左上为原点）
-5. 同一物体只列一次；太小/模糊的跳过
-6. 只返回 JSON：{"objects":[{"en":"...","zh":"...","bbox":[0.1,0.2,0.4,0.5]}],"scene":"一句话场景（中文，可空）"}`;
+Rules:
+1. At most ${MAX_OBJECTS} objects; prioritize clear foreground items (furniture parts, devices, tools, food, etc.)
+2. Skip abstract concepts, OCR-only text, and people's names/faces
+3. en: common learner English (lowercase nouns / short noun phrases)
+4. zh: short Chinese gloss
+5. bbox_2d: TIGHT axis-aligned box as [x1,y1,x2,y2] with INTEGERS in 0..1000 (Qwen3-VL normalized space). Origin is TOP-LEFT. x1<x2, y1<y2. The box must tightly cover THAT object only — do not swap objects or guess vaguely
+6. Same object once
+
+Return JSON only:
+{"objects":[{"en":"light switch","zh":"电灯开关","bbox_2d":[720,80,860,220]}],"scene":"一句话中文场景（可空）"}`;
 
   const result = await chatCompletion({
     model: config.llm.visionModel,
-    temperature: 0.15,
+    temperature: 0,
     maxTokens: 1800,
     jsonMode: true,
     messages: [
       {
         role: 'system',
-        content: 'Return one JSON object only.',
+        content:
+          'You are a precise visual grounding model. Return one JSON object only. bbox_2d must be accurate.',
       },
       {
         role: 'user',
@@ -155,20 +178,29 @@ async function labelObjects({ imageBase64, mimeType } = {}) {
   const raw = parseJsonContent(result.content, {
     finishReason: result.finishReason,
   });
-  const list = Array.isArray(raw?.objects) ? raw.objects : [];
+  const list = Array.isArray(raw?.objects)
+    ? raw.objects
+    : Array.isArray(raw)
+      ? raw
+      : [];
   const seen = new Set();
   const objects = [];
   for (const item of list) {
-    const en = cleanLemma(item?.en || item?.lemma || item?.word);
-    const zh = String(item?.zh || item?.gloss || item?.translation || '')
+    const en = cleanLemma(
+      item?.en || item?.lemma || item?.word || item?.label || '',
+    );
+    let zh = String(item?.zh || item?.gloss || item?.translation || '')
       .trim()
       .slice(0, 64);
+    // 若模型只给了 "label": "door / 门" 这类
+    if (!zh && typeof item?.label === 'string' && item.label.includes('/')) {
+      const parts = item.label.split('/');
+      if (parts.length >= 2) zh = parts.slice(1).join('/').trim().slice(0, 64);
+    }
     if (!en || !zh) continue;
     if (seen.has(en)) continue;
     seen.add(en);
-    const bbox = normalizeBBox(
-      item?.bbox || item?.box || item?.bounding_box || item?.boundingBox,
-    );
+    const bbox = normalizeBBox(pickRawBBox(item));
     objects.push({
       en,
       zh,

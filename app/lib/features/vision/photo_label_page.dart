@@ -1,8 +1,9 @@
 import 'dart:convert';
-import 'dart:io';
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter_image_compress/flutter_image_compress.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:app_starter/core/network/api_client.dart';
@@ -30,8 +31,7 @@ class _PhotoLabelPageState extends State<PhotoLabelPage> {
   final _words = WordRepository();
   final _tts = FlutterTts();
 
-  File? _imageFile;
-  String? _previewPath;
+  Uint8List? _imageBytes;
   Size? _imageSize;
   bool _picking = false;
   bool _labeling = false;
@@ -57,9 +57,8 @@ class _PhotoLabelPageState extends State<PhotoLabelPage> {
     super.dispose();
   }
 
-  Future<Size?> _decodeSize(File file) async {
+  Future<Size?> _decodeSize(Uint8List bytes) async {
     try {
-      final bytes = await file.readAsBytes();
       final codec = await ui.instantiateImageCodec(bytes);
       final frame = await codec.getNextFrame();
       final img = frame.image;
@@ -71,6 +70,23 @@ class _PhotoLabelPageState extends State<PhotoLabelPage> {
     }
   }
 
+  /// 矫正 EXIF 方向并压成 JPEG，保证「上传给模型」和「界面显示」是同一像素。
+  Future<Uint8List> _normalizeForVision(String path) async {
+    final out = await FlutterImageCompress.compressWithFile(
+      path,
+      quality: 78,
+      minWidth: 1280,
+      minHeight: 1280,
+      autoCorrectionAngle: true,
+      keepExif: false,
+      format: CompressFormat.jpeg,
+    );
+    if (out == null || out.isEmpty) {
+      throw ApiException('图片处理失败，请重拍');
+    }
+    return Uint8List.fromList(out);
+  }
+
   Future<void> _pick(ImageSource source) async {
     if (_picking || _labeling) return;
     setState(() {
@@ -80,21 +96,20 @@ class _PhotoLabelPageState extends State<PhotoLabelPage> {
     try {
       final x = await _picker.pickImage(
         source: source,
-        maxWidth: 1280,
-        maxHeight: 1280,
-        imageQuality: 72,
+        maxWidth: 1600,
+        maxHeight: 1600,
+        imageQuality: 85,
       );
       if (!mounted) return;
       if (x == null) {
         setState(() => _picking = false);
         return;
       }
-      final file = File(x.path);
-      final size = await _decodeSize(file);
+      final bytes = await _normalizeForVision(x.path);
+      final size = await _decodeSize(bytes);
       if (!mounted) return;
       setState(() {
-        _imageFile = file;
-        _previewPath = x.path;
+        _imageBytes = bytes;
         _imageSize = size;
         _picking = false;
         _result = null;
@@ -102,7 +117,7 @@ class _PhotoLabelPageState extends State<PhotoLabelPage> {
         _added.clear();
         _error = null;
       });
-      await _label(file);
+      await _label(bytes);
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -112,26 +127,18 @@ class _PhotoLabelPageState extends State<PhotoLabelPage> {
     }
   }
 
-  Future<void> _label(File file) async {
+  Future<void> _label(Uint8List bytes) async {
     setState(() {
       _labeling = true;
       _error = null;
     });
     try {
-      final bytes = await file.readAsBytes();
       if (bytes.length > 4_500_000) {
         throw ApiException('图片过大，请靠近物体重拍');
       }
-      final b64 = base64Encode(bytes);
-      final path = file.path.toLowerCase();
-      final mime = path.endsWith('.png')
-          ? 'image/png'
-          : path.endsWith('.webp')
-              ? 'image/webp'
-              : 'image/jpeg';
       final result = await _vision.labelImage(
-        imageBase64: b64,
-        mimeType: mime,
+        imageBase64: base64Encode(bytes),
+        mimeType: 'image/jpeg',
       );
       if (!mounted) return;
       setState(() {
@@ -225,7 +232,7 @@ class _PhotoLabelPageState extends State<PhotoLabelPage> {
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
               children: [
                 _LabeledPhoto(
-                  path: _previewPath,
+                  bytes: _imageBytes,
                   imageSize: _imageSize,
                   labeling: _labeling,
                   objects: _result?.objects ?? const [],
@@ -375,7 +382,7 @@ class _PhotoLabelPageState extends State<PhotoLabelPage> {
                   ),
                   icon: const Icon(Icons.photo_camera_outlined, size: 20),
                   label: Text(
-                    _imageFile == null ? '打开相机' : '再拍一张',
+                    _imageBytes == null ? '打开相机' : '再拍一张',
                     style: const TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.w700,
@@ -393,7 +400,7 @@ class _PhotoLabelPageState extends State<PhotoLabelPage> {
 
 class _LabeledPhoto extends StatelessWidget {
   const _LabeledPhoto({
-    required this.path,
+    required this.bytes,
     required this.imageSize,
     required this.labeling,
     required this.objects,
@@ -401,7 +408,7 @@ class _LabeledPhoto extends StatelessWidget {
     required this.onSelect,
   });
 
-  final String? path;
+  final Uint8List? bytes;
   final Size? imageSize;
   final bool labeling;
   final List<VisionObject> objects;
@@ -425,7 +432,7 @@ class _LabeledPhoto extends StatelessWidget {
         ),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(16),
-          child: path == null
+          child: bytes == null
               ? const Center(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -457,11 +464,12 @@ class _LabeledPhoto extends StatelessWidget {
                       children: [
                         Positioned.fromRect(
                           rect: fitted,
-                          child: Image.file(
-                            File(path!),
+                          child: Image.memory(
+                            bytes!,
                             fit: BoxFit.fill,
                             width: fitted.width,
                             height: fitted.height,
+                            gaplessPlayback: true,
                           ),
                         ),
                         if (labeling)
@@ -517,89 +525,201 @@ class _LabeledPhoto extends StatelessWidget {
     required String? selectedLemma,
     required ValueChanged<VisionObject> onSelect,
   }) {
-    final withBox = <VisionObject>[];
-    final noBox = <VisionObject>[];
-    for (final o in objects) {
-      if (o.bbox != null) {
-        withBox.add(o);
-      } else {
-        noBox.add(o);
+    if (objects.isEmpty) return const [];
+
+    final layouts = <_CalloutLayout>[];
+    for (var i = 0; i < objects.length; i++) {
+      final o = objects[i];
+      final target = _targetPoint(o, i, imageRect);
+      final size = _estimateLabelSize(o);
+      final labelOrigin = _placeLabel(
+        target: target,
+        size: size,
+        bounds: imageRect,
+        index: i,
+        total: objects.length,
+      );
+      layouts.add(
+        _CalloutLayout(
+          object: o,
+          target: target,
+          labelRect: labelOrigin & size,
+        ),
+      );
+    }
+
+    // 简单错开重叠标签
+    _nudgeOverlaps(layouts, imageRect);
+
+    return [
+      Positioned.fill(
+        child: IgnorePointer(
+          child: CustomPaint(
+            painter: _CalloutLinesPainter(layouts: layouts),
+          ),
+        ),
+      ),
+      for (final layout in layouts)
+        Positioned(
+          left: layout.labelRect.left,
+          top: layout.labelRect.top,
+          child: _CalloutCard(
+            object: layout.object,
+            selected: layout.object.lemma == selectedLemma,
+            onTap: () => onSelect(layout.object),
+          ),
+        ),
+    ];
+  }
+
+  static Offset _targetPoint(VisionObject o, int index, Rect imageRect) {
+    if (o.bbox != null) {
+      final b = o.bbox!;
+      return Offset(
+        imageRect.left + b.cx * imageRect.width,
+        imageRect.top + b.cy * imageRect.height,
+      );
+    }
+    // 无框：散落在图内，仍画引线
+    final col = index % 3;
+    final row = index ~/ 3;
+    return Offset(
+      imageRect.left + imageRect.width * (0.25 + col * 0.25),
+      imageRect.top + imageRect.height * (0.3 + row * 0.2),
+    );
+  }
+
+  static Size _estimateLabelSize(VisionObject o) {
+    // 用 TextPainter 量真实宽高，避免省略号 / 引线对不齐
+    const enStyle = TextStyle(
+      fontSize: 13,
+      fontWeight: FontWeight.w700,
+      height: 1.15,
+    );
+    const zhStyle = TextStyle(
+      fontSize: 12,
+      fontWeight: FontWeight.w500,
+      height: 1.15,
+    );
+    final en = TextPainter(
+      text: TextSpan(text: o.en, style: enStyle),
+      textDirection: TextDirection.ltr,
+      maxLines: null,
+    )..layout(maxWidth: 240);
+    final zh = TextPainter(
+      text: TextSpan(text: o.zh, style: zhStyle),
+      textDirection: TextDirection.ltr,
+      maxLines: null,
+    )..layout(maxWidth: 240);
+    final w = (en.width > zh.width ? en.width : zh.width) + 20;
+    final h = en.height + zh.height + 16;
+    en.dispose();
+    zh.dispose();
+    return Size(w.clamp(72.0, 260.0), h.clamp(40.0, 96.0));
+  }
+
+  static Offset _placeLabel({
+    required Offset target,
+    required Size size,
+    required Rect bounds,
+    required int index,
+    required int total,
+  }) {
+    // 默认放在目标点上方；空间不够则下方；左右按序号微偏
+    final side = (index % 2 == 0) ? -1.0 : 1.0;
+    final dx = side * (12.0 + (index % 3) * 8.0);
+    var left = target.dx - size.width / 2 + dx;
+    var top = target.dy - size.height - 28;
+
+    if (top < bounds.top + 4) {
+      top = target.dy + 22;
+    }
+    left = left.clamp(bounds.left + 4, bounds.right - size.width - 4);
+    top = top.clamp(bounds.top + 4, bounds.bottom - size.height - 4);
+    return Offset(left, top);
+  }
+
+  static void _nudgeOverlaps(List<_CalloutLayout> layouts, Rect bounds) {
+    for (var pass = 0; pass < 3; pass++) {
+      for (var i = 0; i < layouts.length; i++) {
+        for (var j = i + 1; j < layouts.length; j++) {
+          final a = layouts[i].labelRect;
+          final b = layouts[j].labelRect;
+          if (!a.inflate(6).overlaps(b.inflate(6))) continue;
+          final shift = (a.height + 10) / 2;
+          var aj = layouts[j];
+          var nextTop = aj.labelRect.top + shift;
+          nextTop = nextTop.clamp(
+            bounds.top + 4,
+            bounds.bottom - aj.labelRect.height - 4,
+          );
+          layouts[j] = _CalloutLayout(
+            object: aj.object,
+            target: aj.target,
+            labelRect: Rect.fromLTWH(
+              aj.labelRect.left,
+              nextTop,
+              aj.labelRect.width,
+              aj.labelRect.height,
+            ),
+          );
+        }
       }
     }
-
-    final widgets = <Widget>[];
-    for (final o in withBox) {
-      final b = o.bbox!;
-      final left = imageRect.left + b.x1 * imageRect.width;
-      final top = imageRect.top + b.y1 * imageRect.height;
-      final width = (b.x2 - b.x1) * imageRect.width;
-      final height = (b.y2 - b.y1) * imageRect.height;
-      final selected = o.lemma == selectedLemma;
-      widgets.add(
-        Positioned(
-          left: left,
-          top: top,
-          width: width.clamp(24, imageRect.width),
-          height: height.clamp(24, imageRect.height),
-          child: IgnorePointer(
-            ignoring: false,
-            child: Stack(
-              clipBehavior: Clip.none,
-              children: [
-                Positioned.fill(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      border: Border.all(
-                        color: selected
-                            ? const Color(0xFF7AC70C)
-                            : Colors.white.withValues(alpha: 0.85),
-                        width: selected ? 2.5 : 1.5,
-                      ),
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                  ),
-                ),
-                Positioned(
-                  left: 0,
-                  top: -2,
-                  child: Transform.translate(
-                    offset: const Offset(0, -28),
-                    child: _TagChip(
-                      object: o,
-                      selected: selected,
-                      onTap: () => onSelect(o),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-    }
-
-    // 无框时落在图上方一排，避免完全丢失
-    for (var i = 0; i < noBox.length; i++) {
-      final o = noBox[i];
-      final selected = o.lemma == selectedLemma;
-      widgets.add(
-        Positioned(
-          left: imageRect.left + 8 + (i % 3) * 96.0,
-          top: imageRect.top + 8 + (i ~/ 3) * 40.0,
-          child: _TagChip(
-            object: o,
-            selected: selected,
-            onTap: () => onSelect(o),
-          ),
-        ),
-      );
-    }
-    return widgets;
   }
 }
 
-class _TagChip extends StatelessWidget {
-  const _TagChip({
+class _CalloutLayout {
+  const _CalloutLayout({
+    required this.object,
+    required this.target,
+    required this.labelRect,
+  });
+
+  final VisionObject object;
+  final Offset target;
+  final Rect labelRect;
+}
+
+class _CalloutLinesPainter extends CustomPainter {
+  _CalloutLinesPainter({required this.layouts});
+
+  final List<_CalloutLayout> layouts;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final line = Paint()
+      ..color = const Color(0xFFE11D48)
+      ..strokeWidth = 1.4
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round;
+    final dot = Paint()
+      ..color = const Color(0xFFE11D48)
+      ..style = PaintingStyle.fill;
+
+    for (final layout in layouts) {
+      final from = Offset(
+        layout.labelRect.center.dx,
+        layout.labelRect.bottom,
+      );
+      final to = layout.target;
+      // 标签在目标下方时，从顶边引出
+      final start = layout.labelRect.center.dy > to.dy
+          ? Offset(layout.labelRect.center.dx, layout.labelRect.top)
+          : from;
+      canvas.drawLine(start, to, line);
+      canvas.drawCircle(to, 2.6, dot);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _CalloutLinesPainter oldDelegate) =>
+      oldDelegate.layouts != layouts;
+}
+
+/// 参考图样式：白底卡片，上英文下中文，完整显示不省略。
+class _CalloutCard extends StatelessWidget {
+  const _CalloutCard({
     required this.object,
     required this.selected,
     required this.onTap,
@@ -615,49 +735,55 @@ class _TagChip extends StatelessWidget {
       onTap: withHaptic(onTap, select: true),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 140),
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
         decoration: BoxDecoration(
-          color: selected
-              ? const Color(0xFF7AC70C)
-              : const Color(0xE60F172A),
+          color: Colors.white.withValues(alpha: 0.96),
           borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+            color: selected
+                ? const Color(0xFF7AC70C)
+                : const Color(0x22000000),
+            width: selected ? 1.6 : 0.8,
+          ),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withValues(alpha: 0.25),
-              blurRadius: 6,
+              color: Colors.black.withValues(alpha: 0.18),
+              blurRadius: 8,
               offset: const Offset(0, 2),
             ),
           ],
         ),
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 140),
-          child: Text.rich(
-            TextSpan(
-              children: [
-                TextSpan(
-                  text: object.en,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: selected ? Colors.white : const Color(0xFFF8FAFC),
-                    height: 1.15,
-                  ),
+          constraints: const BoxConstraints(maxWidth: 240),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                object.en,
+                textAlign: TextAlign.center,
+                softWrap: true,
+                overflow: TextOverflow.visible,
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  height: 1.15,
+                  color: Color(0xFF0F172A),
                 ),
-                TextSpan(
-                  text: '  ${object.zh}',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w500,
-                    color: selected
-                        ? Colors.white.withValues(alpha: 0.92)
-                        : const Color(0xFFCBD5E1),
-                    height: 1.15,
-                  ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                object.zh,
+                textAlign: TextAlign.center,
+                softWrap: true,
+                overflow: TextOverflow.visible,
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                  height: 1.15,
+                  color: Color(0xFF334155),
                 ),
-              ],
-            ),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+              ),
+            ],
           ),
         ),
       ),
