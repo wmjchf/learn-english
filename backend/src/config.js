@@ -38,6 +38,11 @@ module.exports = {
     ).replace(/\/$/, ''),
     model:
       process.env.ALIYUN_AI_MODEL || process.env.LLM_MODEL || 'qwen3.8-27b',
+    /** 拍照识物用视觉模型（DashScope 兼容模式） */
+    visionModel:
+      process.env.VISION_MODEL ||
+      process.env.ALIYUN_VISION_MODEL ||
+      'qwen3-vl-plus',
     timeoutMs: Number(process.env.LLM_TIMEOUT_MS) || 180000,
     /** false=关闭 Qwen3 思考链（成文场景） */
     enableThinking: process.env.LLM_ENABLE_THINKING === 'true',

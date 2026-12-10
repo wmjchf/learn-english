@@ -4,9 +4,10 @@ import 'package:app_starter/core/ui/app_haptics.dart';
 import 'package:app_starter/features/library/library_page.dart';
 import 'package:app_starter/features/shell/me_page.dart';
 import 'package:app_starter/features/today/today_page.dart';
+import 'package:app_starter/features/vision/photo_label_page.dart';
 import 'package:app_starter/features/vocab/vocab_page.dart';
 
-/// 主壳：底部 4 Tab（今日 / 文章库 / 生词本 / 我的）。
+/// 主壳：底部 4 Tab + 中间拍照识物入口。
 class MainShell extends StatefulWidget {
   const MainShell({super.key, this.initialIndex = 0});
 
@@ -27,6 +28,15 @@ class _MainShellState extends State<MainShell> {
   void initState() {
     super.initState();
     _index = widget.initialIndex.clamp(0, 3);
+  }
+
+  void _openCamera() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => const PhotoLabelPage(),
+        fullscreenDialog: true,
+      ),
+    );
   }
 
   @override
@@ -50,7 +60,7 @@ class _MainShellState extends State<MainShell> {
             decoration: const BoxDecoration(
               border: Border(top: BorderSide(color: _barBorder)),
             ),
-            padding: const EdgeInsets.fromLTRB(4, 10, 4, 8),
+            padding: const EdgeInsets.fromLTRB(4, 6, 4, 8),
             child: Row(
               children: [
                 _TabItem(
@@ -65,6 +75,7 @@ class _MainShellState extends State<MainShell> {
                   selected: _index == 1,
                   onTap: () => setState(() => _index = 1),
                 ),
+                _CameraTabItem(onTap: _openCamera),
                 _TabItem(
                   asset: 'assets/icons/tab_vocab.svg',
                   label: '生词本',
@@ -80,6 +91,57 @@ class _MainShellState extends State<MainShell> {
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CameraTabItem extends StatelessWidget {
+  const _CameraTabItem({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Expanded(
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: withHaptic(onTap, select: true),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 48,
+              height: 48,
+              decoration: BoxDecoration(
+                color: _MainShellState._active,
+                shape: BoxShape.circle,
+                boxShadow: [
+                  BoxShadow(
+                    color: _MainShellState._active.withValues(alpha: 0.35),
+                    blurRadius: 10,
+                    offset: const Offset(0, 3),
+                  ),
+                ],
+              ),
+              child: const Icon(
+                Icons.photo_camera_rounded,
+                color: Colors.white,
+                size: 24,
+              ),
+            ),
+            const SizedBox(height: 2),
+            const Text(
+              '识物',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                height: 15 / 11,
+                color: _MainShellState._active,
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -113,6 +175,7 @@ class _TabItem extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              const SizedBox(height: 10),
               SvgPicture.asset(
                 asset,
                 width: 22,

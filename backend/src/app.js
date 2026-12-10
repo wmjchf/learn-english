@@ -17,12 +17,14 @@ const meRouter = require('./routes/me');
 const streakRouter = require('./routes/streak');
 const llmRouter = require('./routes/llm');
 const ttsRouter = require('./routes/tts');
+const visionRouter = require('./routes/vision');
 
 const app = express();
 const publicDir = path.join(__dirname, '..', 'public');
 
 app.use(cors());
-app.use(express.json({ limit: '1mb' }));
+// 拍照识物会传压缩后的 base64，放宽到 8mb
+app.use(express.json({ limit: '8mb' }));
 app.use(express.static(publicDir));
 
 app.get('/', (_req, res) => {
@@ -72,6 +74,7 @@ app.use('/api/me', meRouter);
 app.use('/api/streak', streakRouter);
 app.use('/api/llm', llmRouter);
 app.use('/api/tts', ttsRouter);
+app.use('/api/vision', visionRouter);
 
 app.use((err, _req, res, _next) => {
   console.error(err);

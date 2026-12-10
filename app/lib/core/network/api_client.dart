@@ -160,6 +160,9 @@ class ApiClient {
         p.contains('/regenerate')) {
       return const Duration(seconds: 240);
     }
+    if (p.contains('/vision/')) {
+      return const Duration(seconds: 90);
+    }
     return const Duration(seconds: 30);
   }
 

@@ -24,6 +24,10 @@
 	<string>????</string>
 	<key>CFBundleVersion</key>
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
+	<key>NSCameraUsageDescription</key>
+	<string>用于拍照识别身边物体的英文与中文译名</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>用于从相册选择图片，识别物体的英文与中文译名</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>UIApplicationSceneManifest</key>
