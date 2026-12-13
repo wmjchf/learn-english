@@ -1,7 +1,7 @@
 const config = require('../config');
 const { chatCompletion, parseJsonContent } = require('./llmClient');
 
-const MAX_OBJECTS = 8;
+const MAX_OBJECTS = 16;
 const MAX_IMAGE_CHARS = 6_000_000; // ~4.5MB base64
 
 function normalizeMime(raw) {
@@ -140,35 +140,45 @@ async function labelObjects({ imageBase64, mimeType } = {}) {
   const mime = normalizeMime(mimeType || parsed.mime || 'image/jpeg');
   const dataUrl = `data:${mime};base64,${b64}`;
 
-  // 用 Qwen3-VL 原生 grounding 格式（bbox_2d / 0–1000），比 0–1 小数准很多
-  const prompt = `Locate concrete physical objects in this photo for English learners.
+  // Qwen3-VL 原生 grounding：bbox_2d 用 0–999/1000；开启高分辨率保留密集场景细节
+  const prompt = `You are labeling a photo for English learners (like a visual dictionary).
+
+Find DISTINCT learnable things in the image — be specific and dense when the scene is busy (e.g. supermarket produce: name each vegetable type separately: carrots, cabbage, bell peppers, chili peppers, eggplants, leafy greens, green onions, shopping cart, etc.).
 
 Rules:
-1. At most ${MAX_OBJECTS} objects; prioritize clear foreground items (furniture parts, devices, tools, food, etc.)
-2. Skip abstract concepts, OCR-only text, and people's names/faces
-3. en: common learner English (lowercase nouns / short noun phrases)
-4. zh: short Chinese gloss
-5. bbox_2d: TIGHT axis-aligned box as [x1,y1,x2,y2] with INTEGERS in 0..1000 (Qwen3-VL normalized space). Origin is TOP-LEFT. x1<x2, y1<y2. The box must tightly cover THAT object only — do not swap objects or guess vaguely
-6. Same object once
+1. Return up to ${MAX_OBJECTS} items, ranked by how useful they are to learn
+2. Prefer concrete nouns people can point at: foods, produce, devices, furniture, vehicles, animals, clothes, tools, signs as short names
+3. Be SPECIFIC (prefer "bell peppers" / "chili peppers" over just "vegetables"; prefer "shopping cart" over "metal object")
+4. Skip: abstract moods, full sentences of OCR, people's real names/faces (generic roles like "shopper" OK)
+5. en: common learner English, lowercase noun / short noun phrase
+6. zh: short Chinese gloss
+7. bbox_2d: tight box [x1,y1,x2,y2] as INTEGERS in 0..999 (Qwen3-VL normalized). Origin TOP-LEFT. x1<x2, y1<y2. Box must match THAT item's location
+8. Same item once; do not invent items not visible
 
-Return JSON only:
-{"objects":[{"en":"light switch","zh":"电灯开关","bbox_2d":[720,80,860,220]}],"scene":"一句话中文场景（可空）"}`;
+JSON only:
+{"objects":[{"en":"bell peppers","zh":"彩椒","bbox_2d":[620,380,780,560]}],"scene":"一句话中文场景（可空）"}`;
 
   const result = await chatCompletion({
     model: config.llm.visionModel,
     temperature: 0,
-    maxTokens: 1800,
+    maxTokens: 2800,
     jsonMode: true,
+    enableThinking: false,
+    // 密集货架/蔬果等场景需要更高视觉分辨率，否则容易漏标、糊成一类
+    extraBody: { vl_high_resolution_images: true },
     messages: [
       {
         role: 'system',
         content:
-          'You are a precise visual grounding model. Return one JSON object only. bbox_2d must be accurate.',
+          'You are a precise visual grounding model for vocabulary learning. Return one JSON object only. Prefer many specific objects over few vague ones. bbox_2d must be accurate.',
       },
       {
         role: 'user',
         content: [
-          { type: 'image_url', image_url: { url: dataUrl } },
+          {
+            type: 'image_url',
+            image_url: { url: dataUrl },
+          },
           { type: 'text', text: prompt },
         ],
       },

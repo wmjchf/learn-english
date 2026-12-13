@@ -4,11 +4,11 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_image_compress/flutter_image_compress.dart';
-import 'package:flutter_tts/flutter_tts.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:app_starter/core/network/api_client.dart';
 import 'package:app_starter/core/ui/app_haptics.dart';
 import 'package:app_starter/core/ui/app_toast.dart';
+import 'package:app_starter/features/lesson/lesson_tts.dart';
 import 'package:app_starter/features/lesson/word_repository.dart';
 import 'package:app_starter/features/vision/vision_repository.dart';
 
@@ -29,7 +29,7 @@ class _PhotoLabelPageState extends State<PhotoLabelPage> {
   final _picker = ImagePicker();
   final _vision = VisionRepository();
   final _words = WordRepository();
-  final _tts = FlutterTts();
+  final _tts = LessonTts();
 
   Uint8List? _imageBytes;
   Size? _imageSize;
@@ -44,8 +44,6 @@ class _PhotoLabelPageState extends State<PhotoLabelPage> {
   @override
   void initState() {
     super.initState();
-    _tts.setLanguage('en-US');
-    _tts.setSpeechRate(0.45);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _pick(ImageSource.camera);
     });
@@ -53,7 +51,7 @@ class _PhotoLabelPageState extends State<PhotoLabelPage> {
 
   @override
   void dispose() {
-    _tts.stop();
+    _tts.dispose();
     super.dispose();
   }
 
@@ -74,9 +72,10 @@ class _PhotoLabelPageState extends State<PhotoLabelPage> {
   Future<Uint8List> _normalizeForVision(String path) async {
     final out = await FlutterImageCompress.compressWithFile(
       path,
-      quality: 78,
-      minWidth: 1280,
-      minHeight: 1280,
+      // 略保细节，方便密集场景（蔬果货架等）识别
+      quality: 85,
+      minWidth: 1600,
+      minHeight: 1600,
       autoCorrectionAngle: true,
       keepExif: false,
       format: CompressFormat.jpeg,
@@ -96,9 +95,9 @@ class _PhotoLabelPageState extends State<PhotoLabelPage> {
     try {
       final x = await _picker.pickImage(
         source: source,
-        maxWidth: 1600,
-        maxHeight: 1600,
-        imageQuality: 85,
+        maxWidth: 2048,
+        maxHeight: 2048,
+        imageQuality: 90,
       );
       if (!mounted) return;
       if (x == null) {
@@ -159,8 +158,7 @@ class _PhotoLabelPageState extends State<PhotoLabelPage> {
   }
 
   Future<void> _speak(String en) async {
-    await _tts.stop();
-    await _tts.speak(en);
+    await _tts.speakWord(en);
   }
 
   Future<void> _addVocab(VisionObject o) async {
@@ -519,6 +517,8 @@ class _LabeledPhoto extends StatelessWidget {
     return Rect.fromLTWH(left, top, w, h);
   }
 
+  static const _labelGap = 10.0;
+
   static List<Widget> _overlayTags({
     required List<VisionObject> objects,
     required Rect imageRect,
@@ -527,38 +527,9 @@ class _LabeledPhoto extends StatelessWidget {
   }) {
     if (objects.isEmpty) return const [];
 
-    final layouts = <_CalloutLayout>[];
-    for (var i = 0; i < objects.length; i++) {
-      final o = objects[i];
-      final target = _targetPoint(o, i, imageRect);
-      final size = _estimateLabelSize(o);
-      final labelOrigin = _placeLabel(
-        target: target,
-        size: size,
-        bounds: imageRect,
-        index: i,
-        total: objects.length,
-      );
-      layouts.add(
-        _CalloutLayout(
-          object: o,
-          target: target,
-          labelRect: labelOrigin & size,
-        ),
-      );
-    }
-
-    // 简单错开重叠标签
-    _nudgeOverlaps(layouts, imageRect);
+    final layouts = _resolveLayouts(objects, imageRect);
 
     return [
-      Positioned.fill(
-        child: IgnorePointer(
-          child: CustomPaint(
-            painter: _CalloutLinesPainter(layouts: layouts),
-          ),
-        ),
-      ),
       for (final layout in layouts)
         Positioned(
           left: layout.labelRect.left,
@@ -572,6 +543,48 @@ class _LabeledPhoto extends StatelessWidget {
     ];
   }
 
+  /// 按目标点就近放标签，冲突时换位；仍冲突则强制纵向铺开。
+  static List<_CalloutLayout> _resolveLayouts(
+    List<VisionObject> objects,
+    Rect imageRect,
+  ) {
+    final pending = <({VisionObject object, Offset target, Size size})>[];
+    for (var i = 0; i < objects.length; i++) {
+      final o = objects[i];
+      pending.add((
+        object: o,
+        target: _targetPoint(o, i, imageRect),
+        size: _estimateLabelSize(o),
+      ));
+    }
+    // 从上到下、从左到右，减少后期挤压
+    pending.sort((a, b) {
+      final dy = a.target.dy.compareTo(b.target.dy);
+      if (dy != 0) return dy;
+      return a.target.dx.compareTo(b.target.dx);
+    });
+
+    final placed = <_CalloutLayout>[];
+    for (var i = 0; i < pending.length; i++) {
+      final item = pending[i];
+      final origin = _findFreeOrigin(
+        target: item.target,
+        size: item.size,
+        bounds: imageRect,
+        occupied: placed,
+        index: i,
+      );
+      placed.add(
+        _CalloutLayout(
+          object: item.object,
+          target: item.target,
+          labelRect: origin & item.size,
+        ),
+      );
+    }
+    return placed;
+  }
+
   static Offset _targetPoint(VisionObject o, int index, Rect imageRect) {
     if (o.bbox != null) {
       final b = o.bbox!;
@@ -580,7 +593,6 @@ class _LabeledPhoto extends StatelessWidget {
         imageRect.top + b.cy * imageRect.height,
       );
     }
-    // 无框：散落在图内，仍画引线
     final col = index % 3;
     final row = index ~/ 3;
     return Offset(
@@ -590,14 +602,13 @@ class _LabeledPhoto extends StatelessWidget {
   }
 
   static Size _estimateLabelSize(VisionObject o) {
-    // 用 TextPainter 量真实宽高，避免省略号 / 引线对不齐
     const enStyle = TextStyle(
-      fontSize: 13,
+      fontSize: 11,
       fontWeight: FontWeight.w700,
       height: 1.15,
     );
     const zhStyle = TextStyle(
-      fontSize: 12,
+      fontSize: 10,
       fontWeight: FontWeight.w500,
       height: 1.15,
     );
@@ -605,67 +616,127 @@ class _LabeledPhoto extends StatelessWidget {
       text: TextSpan(text: o.en, style: enStyle),
       textDirection: TextDirection.ltr,
       maxLines: null,
-    )..layout(maxWidth: 240);
+    )..layout(maxWidth: 180);
     final zh = TextPainter(
       text: TextSpan(text: o.zh, style: zhStyle),
       textDirection: TextDirection.ltr,
       maxLines: null,
-    )..layout(maxWidth: 240);
-    final w = (en.width > zh.width ? en.width : zh.width) + 20;
-    final h = en.height + zh.height + 16;
+    )..layout(maxWidth: 180);
+    final w = (en.width > zh.width ? en.width : zh.width) + 14;
+    final h = en.height + zh.height + 10;
     en.dispose();
     zh.dispose();
-    return Size(w.clamp(72.0, 260.0), h.clamp(40.0, 96.0));
+    return Size(w.clamp(56.0, 200.0), h.clamp(30.0, 72.0));
   }
 
-  static Offset _placeLabel({
+  static Offset _clampOrigin(Offset o, Size size, Rect bounds) {
+    final maxLeft = bounds.right - size.width - 4;
+    final maxTop = bounds.bottom - size.height - 4;
+    final left = maxLeft <= bounds.left + 4
+        ? bounds.left + 4
+        : o.dx.clamp(bounds.left + 4, maxLeft);
+    final top = maxTop <= bounds.top + 4
+        ? bounds.top + 4
+        : o.dy.clamp(bounds.top + 4, maxTop);
+    return Offset(left.toDouble(), top.toDouble());
+  }
+
+  static bool _collides(Rect candidate, List<_CalloutLayout> occupied) {
+    final padded = candidate.inflate(_labelGap / 2);
+    for (final other in occupied) {
+      if (padded.overlaps(other.labelRect.inflate(_labelGap / 2))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  static List<Offset> _candidateOrigins({
     required Offset target,
     required Size size,
     required Rect bounds,
     required int index,
-    required int total,
   }) {
-    // 默认放在目标点上方；空间不够则下方；左右按序号微偏
-    final side = (index % 2 == 0) ? -1.0 : 1.0;
-    final dx = side * (12.0 + (index % 3) * 8.0);
-    var left = target.dx - size.width / 2 + dx;
-    var top = target.dy - size.height - 28;
-
-    if (top < bounds.top + 4) {
-      top = target.dy + 22;
-    }
-    left = left.clamp(bounds.left + 4, bounds.right - size.width - 4);
-    top = top.clamp(bounds.top + 4, bounds.bottom - size.height - 4);
-    return Offset(left, top);
+    final hw = size.width / 2;
+    final hh = size.height / 2;
+    final raw = <Offset>[
+      Offset(target.dx - hw, target.dy - size.height - 18), // 上
+      Offset(target.dx - hw, target.dy + 18), // 下
+      Offset(target.dx - size.width - 14, target.dy - hh), // 左
+      Offset(target.dx + 14, target.dy - hh), // 右
+      Offset(target.dx - hw - 48, target.dy - size.height - 18),
+      Offset(target.dx - hw + 48, target.dy - size.height - 18),
+      Offset(target.dx - hw - 48, target.dy + 18),
+      Offset(target.dx - hw + 48, target.dy + 18),
+      Offset(target.dx - size.width - 14, target.dy - size.height - 8),
+      Offset(target.dx + 14, target.dy - size.height - 8),
+      Offset(target.dx - size.width - 14, target.dy + 8),
+      Offset(target.dx + 14, target.dy + 8),
+    ];
+    // 按序号旋转起点，减少大家都抢「正上方」
+    final start = index % raw.length;
+    final rotated = [
+      ...raw.sublist(start),
+      ...raw.sublist(0, start),
+    ];
+    return [
+      for (final o in rotated) _clampOrigin(o, size, bounds),
+    ];
   }
 
-  static void _nudgeOverlaps(List<_CalloutLayout> layouts, Rect bounds) {
-    for (var pass = 0; pass < 3; pass++) {
-      for (var i = 0; i < layouts.length; i++) {
-        for (var j = i + 1; j < layouts.length; j++) {
-          final a = layouts[i].labelRect;
-          final b = layouts[j].labelRect;
-          if (!a.inflate(6).overlaps(b.inflate(6))) continue;
-          final shift = (a.height + 10) / 2;
-          var aj = layouts[j];
-          var nextTop = aj.labelRect.top + shift;
-          nextTop = nextTop.clamp(
-            bounds.top + 4,
-            bounds.bottom - aj.labelRect.height - 4,
-          );
-          layouts[j] = _CalloutLayout(
-            object: aj.object,
-            target: aj.target,
-            labelRect: Rect.fromLTWH(
-              aj.labelRect.left,
-              nextTop,
-              aj.labelRect.width,
-              aj.labelRect.height,
-            ),
-          );
-        }
+  static Offset _findFreeOrigin({
+    required Offset target,
+    required Size size,
+    required Rect bounds,
+    required List<_CalloutLayout> occupied,
+    required int index,
+  }) {
+    for (final origin in _candidateOrigins(
+      target: target,
+      size: size,
+      bounds: bounds,
+      index: index,
+    )) {
+      final rect = origin & size;
+      if (!_collides(rect, occupied)) return origin;
+    }
+
+    // 网格扫一遍：从上到下、左右交替
+    const stepY = 12.0;
+    const stepX = 16.0;
+    for (var top = bounds.top + 4;
+        top <= bounds.bottom - size.height - 4;
+        top += stepY) {
+      final lefts = <double>[
+        target.dx - size.width / 2,
+        bounds.left + 4,
+        bounds.right - size.width - 4,
+      ];
+      for (var x = bounds.left + 4;
+          x <= bounds.right - size.width - 4;
+          x += stepX) {
+        lefts.add(x);
+      }
+      for (final left in lefts) {
+        final origin = _clampOrigin(Offset(left, top), size, bounds);
+        if (!_collides(origin & size, occupied)) return origin;
       }
     }
+
+    // 实在挤不下：接到已有标签下方成列
+    if (occupied.isNotEmpty) {
+      final last = occupied.last.labelRect;
+      return _clampOrigin(
+        Offset(last.left, last.bottom + _labelGap),
+        size,
+        bounds,
+      );
+    }
+    return _clampOrigin(
+      Offset(target.dx - size.width / 2, target.dy - size.height - 18),
+      size,
+      bounds,
+    );
   }
 }
 
@@ -681,43 +752,7 @@ class _CalloutLayout {
   final Rect labelRect;
 }
 
-class _CalloutLinesPainter extends CustomPainter {
-  _CalloutLinesPainter({required this.layouts});
-
-  final List<_CalloutLayout> layouts;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final line = Paint()
-      ..color = const Color(0xFFE11D48)
-      ..strokeWidth = 1.4
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round;
-    final dot = Paint()
-      ..color = const Color(0xFFE11D48)
-      ..style = PaintingStyle.fill;
-
-    for (final layout in layouts) {
-      final from = Offset(
-        layout.labelRect.center.dx,
-        layout.labelRect.bottom,
-      );
-      final to = layout.target;
-      // 标签在目标下方时，从顶边引出
-      final start = layout.labelRect.center.dy > to.dy
-          ? Offset(layout.labelRect.center.dx, layout.labelRect.top)
-          : from;
-      canvas.drawLine(start, to, line);
-      canvas.drawCircle(to, 2.6, dot);
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _CalloutLinesPainter oldDelegate) =>
-      oldDelegate.layouts != layouts;
-}
-
-/// 参考图样式：白底卡片，上英文下中文，完整显示不省略。
+/// 白底标签：上英文下中文，完整显示；无外框、无引线。
 class _CalloutCard extends StatelessWidget {
   const _CalloutCard({
     required this.object,
@@ -735,26 +770,20 @@ class _CalloutCard extends StatelessWidget {
       onTap: withHaptic(onTap, select: true),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 140),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
         decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.96),
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(
-            color: selected
-                ? const Color(0xFF7AC70C)
-                : const Color(0x22000000),
-            width: selected ? 1.6 : 0.8,
-          ),
+          color: Colors.white.withValues(alpha: selected ? 1 : 0.96),
+          borderRadius: BorderRadius.circular(6),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withValues(alpha: 0.18),
-              blurRadius: 8,
-              offset: const Offset(0, 2),
+              color: Colors.black.withValues(alpha: 0.16),
+              blurRadius: 6,
+              offset: const Offset(0, 1),
             ),
           ],
         ),
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 240),
+          constraints: const BoxConstraints(maxWidth: 180),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -762,22 +791,22 @@ class _CalloutCard extends StatelessWidget {
                 object.en,
                 textAlign: TextAlign.center,
                 softWrap: true,
-                overflow: TextOverflow.visible,
-                style: const TextStyle(
-                  fontSize: 13,
+                style: TextStyle(
+                  fontSize: 11,
                   fontWeight: FontWeight.w700,
                   height: 1.15,
-                  color: Color(0xFF0F172A),
+                  color: selected
+                      ? const Color(0xFF3F7D00)
+                      : const Color(0xFF0F172A),
                 ),
               ),
-              const SizedBox(height: 2),
+              const SizedBox(height: 1),
               Text(
                 object.zh,
                 textAlign: TextAlign.center,
                 softWrap: true,
-                overflow: TextOverflow.visible,
                 style: const TextStyle(
-                  fontSize: 12,
+                  fontSize: 10,
                   fontWeight: FontWeight.w500,
                   height: 1.15,
                   color: Color(0xFF334155),

@@ -2,7 +2,7 @@ const config = require('../config');
 
 /**
  * DashScope OpenAI-compatible chat completions.
- * @param {{ messages: Array<{role:string,content:string}>, temperature?: number, maxTokens?: number, jsonMode?: boolean }} opts
+ * @param {{ messages: Array<{role:string,content:string}>, temperature?: number, maxTokens?: number, jsonMode?: boolean, model?: string, enableThinking?: boolean, extraBody?: Record<string, unknown> }} opts
  */
 async function chatCompletion({
   messages,
@@ -10,6 +10,8 @@ async function chatCompletion({
   maxTokens = 2048,
   model,
   jsonMode = false,
+  enableThinking,
+  extraBody,
 } = {}) {
   if (!config.llm.apiKey) {
     const err = new Error('未配置 DASHSCOPE_API_KEY');
@@ -31,13 +33,21 @@ async function chatCompletion({
     max_tokens: maxTokens,
   };
 
-  // Qwen3 默认可能开思考链，日课成文关掉以提速
-  if (config.llm.enableThinking === false) {
+  // Qwen3 默认可能开思考链；可按调用覆盖
+  const thinking =
+    enableThinking === undefined
+      ? config.llm.enableThinking === true
+      : enableThinking === true;
+  if (!thinking) {
     body.enable_thinking = false;
   }
 
   if (jsonMode) {
     body.response_format = { type: 'json_object' };
+  }
+
+  if (extraBody && typeof extraBody === 'object') {
+    Object.assign(body, extraBody);
   }
 
   const started = Date.now();
