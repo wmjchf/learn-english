@@ -1,6 +1,7 @@
 const express = require('express');
 const { requireAuth } = require('../middleware/auth');
 const visionLabelService = require('../services/visionLabelService');
+const visionSceneService = require('../services/visionSceneService');
 
 const router = express.Router();
 
@@ -18,6 +19,19 @@ router.post('/label', async (req, res, next) => {
     const data = await visionLabelService.labelObjects({
       imageBase64,
       mimeType,
+    });
+    res.json(data);
+  } catch (err) {
+    next(err);
+  }
+});
+
+/** 识物后：按场景生成地道英语小段 + 实用句 */
+router.post('/scene-english', async (req, res, next) => {
+  try {
+    const data = await visionSceneService.generateSceneEnglish({
+      scene: req.body?.scene,
+      objects: req.body?.objects,
     });
     res.json(data);
   } catch (err) {

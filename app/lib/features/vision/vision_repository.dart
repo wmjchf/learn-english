@@ -68,6 +68,12 @@ class VisionObject {
       bbox: bbox,
     );
   }
+
+  Map<String, dynamic> toJson() => {
+        'en': en,
+        'zh': zh,
+        'lemma': lemma,
+      };
 }
 
 class VisionLabelResult {
@@ -97,6 +103,63 @@ class VisionLabelResult {
   }
 }
 
+class VisionSceneLine {
+  const VisionSceneLine({required this.en, required this.zh});
+
+  final String en;
+  final String zh;
+
+  factory VisionSceneLine.fromJson(Map<String, dynamic>? json) {
+    return VisionSceneLine(
+      en: (json?['en'] as String? ?? '').trim(),
+      zh: (json?['zh'] as String? ?? '').trim(),
+    );
+  }
+}
+
+class VisionSceneEnglish {
+  const VisionSceneEnglish({
+    this.place = '',
+    this.placeZh = '',
+    this.paragraphEn = '',
+    this.paragraphZh = '',
+    this.lines = const [],
+  });
+
+  final String place;
+  final String placeZh;
+  final String paragraphEn;
+  final String paragraphZh;
+  final List<VisionSceneLine> lines;
+
+  factory VisionSceneEnglish.fromJson(Map<String, dynamic>? json) {
+    final raw = json?['lines'];
+    final lines = <VisionSceneLine>[];
+    if (raw is List) {
+      for (final item in raw) {
+        if (item is Map) {
+          final line = VisionSceneLine.fromJson(
+            Map<String, dynamic>.from(item),
+          );
+          if (line.en.isNotEmpty) lines.add(line);
+        }
+      }
+    }
+    return VisionSceneEnglish(
+      place: (json?['place'] as String? ?? '').trim(),
+      placeZh: ((json?['placeZh'] ?? json?['place_zh']) as String? ?? '')
+          .trim(),
+      paragraphEn:
+          ((json?['paragraphEn'] ?? json?['paragraph_en']) as String? ?? '')
+              .trim(),
+      paragraphZh:
+          ((json?['paragraphZh'] ?? json?['paragraph_zh']) as String? ?? '')
+              .trim(),
+      lines: lines,
+    );
+  }
+}
+
 class VisionRepository {
   VisionRepository({ApiClient? apiClient}) : _api = apiClient ?? ApiClient();
 
@@ -115,5 +178,20 @@ class VisionRepository {
       authed: true,
     );
     return VisionLabelResult.fromJson(json);
+  }
+
+  Future<VisionSceneEnglish> sceneEnglish({
+    required List<VisionObject> objects,
+    String scene = '',
+  }) async {
+    final json = await _api.post(
+      '/api/vision/scene-english',
+      body: {
+        'scene': scene,
+        'objects': objects.map((o) => o.toJson()).toList(),
+      },
+      authed: true,
+    );
+    return VisionSceneEnglish.fromJson(json);
   }
 }

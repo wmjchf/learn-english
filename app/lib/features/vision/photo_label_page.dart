@@ -35,8 +35,11 @@ class _PhotoLabelPageState extends State<PhotoLabelPage> {
   Size? _imageSize;
   bool _picking = false;
   bool _labeling = false;
+  bool _sceneLoading = false;
   String? _error;
+  String? _sceneError;
   VisionLabelResult? _result;
+  VisionSceneEnglish? _scene;
   VisionObject? _selected;
   final Set<String> _added = {};
   final Set<String> _adding = {};
@@ -112,6 +115,9 @@ class _PhotoLabelPageState extends State<PhotoLabelPage> {
         _imageSize = size;
         _picking = false;
         _result = null;
+        _scene = null;
+        _sceneError = null;
+        _sceneLoading = false;
         _selected = null;
         _added.clear();
         _error = null;
@@ -148,6 +154,9 @@ class _PhotoLabelPageState extends State<PhotoLabelPage> {
           _error = '没识别到清晰物体，换个角度再拍试试';
         }
       });
+      if (result.objects.isNotEmpty) {
+        await _loadSceneEnglish(result);
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -157,8 +166,40 @@ class _PhotoLabelPageState extends State<PhotoLabelPage> {
     }
   }
 
+  Future<void> _loadSceneEnglish(VisionLabelResult result) async {
+    setState(() {
+      _sceneLoading = true;
+      _sceneError = null;
+      _scene = null;
+    });
+    try {
+      final scene = await _vision.sceneEnglish(
+        objects: result.objects,
+        scene: result.scene,
+      );
+      if (!mounted) return;
+      setState(() {
+        _scene = scene;
+        _sceneLoading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _sceneLoading = false;
+        _sceneError = e is ApiException ? e.message : '场景英语生成失败';
+      });
+    }
+  }
+
   Future<void> _speak(String en) async {
-    await _tts.speakWord(en);
+    final t = en.trim();
+    if (t.isEmpty) return;
+    // 短词系统 TTS；稍长句子走云端朗读更稳
+    if (t.split(RegExp(r'\s+')).length <= 3) {
+      await _tts.speakWord(t);
+    } else {
+      await _tts.speak(t);
+    }
   }
 
   Future<void> _addVocab(VisionObject o) async {
@@ -182,11 +223,18 @@ class _PhotoLabelPageState extends State<PhotoLabelPage> {
     }
   }
 
+  String _scenePlaceLabel(VisionSceneEnglish? scene) {
+    if (scene == null) return '';
+    if (scene.placeZh.isNotEmpty && scene.place.isNotEmpty) {
+      return '${scene.placeZh} · ${scene.place}';
+    }
+    return scene.placeZh.isNotEmpty ? scene.placeZh : scene.place;
+  }
+
   @override
   Widget build(BuildContext context) {
     final selected = _selected;
-    final added = selected != null && _added.contains(selected.lemma);
-    final adding = selected != null && _adding.contains(selected.lemma);
+    final busy = _picking || _labeling;
 
     return Scaffold(
       backgroundColor: _bg,
@@ -209,7 +257,7 @@ class _PhotoLabelPageState extends State<PhotoLabelPage> {
         centerTitle: true,
         actions: [
           TextButton(
-            onPressed: (_picking || _labeling)
+            onPressed: busy
                 ? null
                 : withHaptic(() => _pick(ImageSource.gallery)),
             child: const Text(
@@ -280,98 +328,75 @@ class _PhotoLabelPageState extends State<PhotoLabelPage> {
                     ),
                   ),
                 ],
-                if (!_labeling &&
-                    selected == null &&
-                    (_result?.objects.isNotEmpty ?? false)) ...[
-                  const SizedBox(height: 12),
-                  const Text(
-                    '点图上的标签查看读音，并可加入生词本',
-                    style: TextStyle(fontSize: 13, color: _meta),
+                if (!_labeling && (_result?.objects.isNotEmpty ?? false)) ...[
+                  const SizedBox(height: 20),
+                  _SectionTitle(
+                    title: '识别单词',
+                    subtitle: '共 ${_result!.objects.length} 个',
                   ),
+                  const SizedBox(height: 10),
+                  for (final o in _result!.objects)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: _WordRow(
+                        object: o,
+                        selected: selected?.lemma == o.lemma,
+                        added: _added.contains(o.lemma),
+                        adding: _adding.contains(o.lemma),
+                        onTap: () {
+                          setState(() => _selected = o);
+                          _speak(o.en);
+                        },
+                        onSpeak: () => _speak(o.en),
+                        onAdd: () => _addVocab(o),
+                      ),
+                    ),
+                  const SizedBox(height: 16),
+                  _SectionTitle(
+                    title: '场景英语',
+                    subtitle: _scenePlaceLabel(_scene),
+                  ),
+                  const SizedBox(height: 10),
+                  if (_sceneLoading)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 20),
+                      child: Center(
+                        child: Text(
+                          '正在生成场景英语…',
+                          style: TextStyle(fontSize: 14, color: _meta),
+                        ),
+                      ),
+                    ),
+                  if (_sceneError != null)
+                    Text(
+                      _sceneError!,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        color: Color(0xFF9A3412),
+                      ),
+                    ),
+                  if (!_sceneLoading && _scene != null)
+                    _SceneEnglishBlock(
+                      scene: _scene!,
+                      onSpeak: _speak,
+                    ),
                 ],
               ],
             ),
           ),
-          if (selected != null)
-            SafeArea(
-              top: false,
-              child: Container(
-                width: double.infinity,
-                padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
-                decoration: const BoxDecoration(
-                  color: Colors.white,
-                  border: Border(top: BorderSide(color: Color(0xFFE3E7EE))),
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            selected.en,
-                            style: const TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.w700,
-                              color: _text,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            selected.zh,
-                            style: const TextStyle(
-                              fontSize: 14,
-                              color: _meta,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    IconButton(
-                      onPressed: withHaptic(() => _speak(selected.en)),
-                      icon: const Icon(Icons.volume_up_outlined),
-                      color: _meta,
-                    ),
-                    FilledButton(
-                      onPressed: added || adding
-                          ? null
-                          : withHaptic(() => _addVocab(selected)),
-                      style: FilledButton.styleFrom(
-                        backgroundColor: _brand,
-                        foregroundColor: Colors.white,
-                        disabledBackgroundColor: const Color(0xFFE2E8F0),
-                        disabledForegroundColor: const Color(0xFF94A3B8),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                      ),
-                      child: Text(
-                        adding ? '…' : (added ? '已加入' : '加入生词'),
-                        style: const TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
           SafeArea(
             top: false,
             child: Padding(
-              padding: EdgeInsets.fromLTRB(
-                16,
-                selected == null ? 8 : 0,
-                16,
-                12,
-              ),
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
               child: SizedBox(
                 width: double.infinity,
                 height: 48,
                 child: FilledButton.icon(
-                  onPressed: (_picking || _labeling)
+                  onPressed: busy
                       ? null
                       : withHaptic(() => _pick(ImageSource.camera)),
                   style: FilledButton.styleFrom(
-                    backgroundColor: selected == null ? _brand : _text,
+                    backgroundColor: _brand,
                     foregroundColor: Colors.white,
                     disabledBackgroundColor: _brand.withValues(alpha: 0.4),
                     shape: RoundedRectangleBorder(
@@ -392,6 +417,261 @@ class _PhotoLabelPageState extends State<PhotoLabelPage> {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _SectionTitle extends StatelessWidget {
+  const _SectionTitle({required this.title, this.subtitle = ''});
+
+  final String title;
+  final String subtitle;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Text(
+          title,
+          style: const TextStyle(
+            fontSize: 16,
+            fontWeight: FontWeight.w700,
+            color: _PhotoLabelPageState._text,
+          ),
+        ),
+        if (subtitle.isNotEmpty) ...[
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              subtitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 12,
+                color: _PhotoLabelPageState._meta,
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _WordRow extends StatelessWidget {
+  const _WordRow({
+    required this.object,
+    required this.selected,
+    required this.added,
+    required this.adding,
+    required this.onTap,
+    required this.onSpeak,
+    required this.onAdd,
+  });
+
+  final VisionObject object;
+  final bool selected;
+  final bool added;
+  final bool adding;
+  final VoidCallback onTap;
+  final VoidCallback onSpeak;
+  final VoidCallback onAdd;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: selected ? const Color(0xFFF0FDF4) : Colors.white,
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        onTap: withHaptic(onTap, select: true),
+        borderRadius: BorderRadius.circular(12),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(14, 10, 6, 10),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: selected
+                  ? const Color(0xFF86EFAC)
+                  : const Color(0xFFE3E7EE),
+            ),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      object.en,
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        color: selected
+                            ? const Color(0xFF3F7D00)
+                            : _PhotoLabelPageState._text,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      object.zh,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        color: _PhotoLabelPageState._meta,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                onPressed: withHaptic(onSpeak),
+                icon: const Icon(Icons.volume_up_outlined, size: 20),
+                color: _PhotoLabelPageState._meta,
+              ),
+              TextButton(
+                onPressed: added || adding ? null : withHaptic(onAdd),
+                style: TextButton.styleFrom(
+                  foregroundColor: _PhotoLabelPageState._brand,
+                  disabledForegroundColor: const Color(0xFF94A3B8),
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                ),
+                child: Text(
+                  adding ? '…' : (added ? '已加入' : '加入'),
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SceneEnglishBlock extends StatelessWidget {
+  const _SceneEnglishBlock({
+    required this.scene,
+    required this.onSpeak,
+  });
+
+  final VisionSceneEnglish scene;
+  final Future<void> Function(String en) onSpeak;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (scene.paragraphEn.isNotEmpty)
+          Container(
+            padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: const Color(0xFFE3E7EE)),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        scene.paragraphEn,
+                        style: const TextStyle(
+                          fontSize: 15,
+                          height: 1.45,
+                          fontWeight: FontWeight.w600,
+                          color: _PhotoLabelPageState._text,
+                        ),
+                      ),
+                      if (scene.paragraphZh.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          scene.paragraphZh,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            height: 1.4,
+                            color: _PhotoLabelPageState._meta,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                IconButton(
+                  onPressed: withHaptic(() => onSpeak(scene.paragraphEn)),
+                  icon: const Icon(Icons.volume_up_outlined, size: 20),
+                  color: _PhotoLabelPageState._meta,
+                ),
+              ],
+            ),
+          ),
+        if (scene.lines.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          const Text(
+            '实用句子',
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: _PhotoLabelPageState._meta,
+            ),
+          ),
+          const SizedBox(height: 8),
+          for (final line in scene.lines)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(14, 10, 6, 10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF8FAFC),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: const Color(0xFFE3E7EE)),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            line.en,
+                            style: const TextStyle(
+                              fontSize: 14,
+                              height: 1.35,
+                              fontWeight: FontWeight.w600,
+                              color: _PhotoLabelPageState._text,
+                            ),
+                          ),
+                          if (line.zh.isNotEmpty) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              line.zh,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                height: 1.35,
+                                color: _PhotoLabelPageState._meta,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: withHaptic(() => onSpeak(line.en)),
+                      icon: const Icon(Icons.volume_up_outlined, size: 20),
+                      color: _PhotoLabelPageState._meta,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ],
     );
   }
 }
@@ -517,7 +797,7 @@ class _LabeledPhoto extends StatelessWidget {
     return Rect.fromLTWH(left, top, w, h);
   }
 
-  static const _labelGap = 10.0;
+  static const _labelGap = 6.0;
 
   static List<Widget> _overlayTags({
     required List<VisionObject> objects,
@@ -543,11 +823,12 @@ class _LabeledPhoto extends StatelessWidget {
     ];
   }
 
-  /// 按目标点就近放标签，冲突时换位；仍冲突则强制纵向铺开。
+  /// 标签贴着物体；附近摆不开（会挡已有标签）的直接不显示。
   static List<_CalloutLayout> _resolveLayouts(
     List<VisionObject> objects,
     Rect imageRect,
   ) {
+    // 保持模型返回顺序：越靠前越优先占位，后面冲突的丢弃
     final pending = <({VisionObject object, Offset target, Size size})>[];
     for (var i = 0; i < objects.length; i++) {
       final o = objects[i];
@@ -557,23 +838,22 @@ class _LabeledPhoto extends StatelessWidget {
         size: _estimateLabelSize(o),
       ));
     }
-    // 从上到下、从左到右，减少后期挤压
-    pending.sort((a, b) {
-      final dy = a.target.dy.compareTo(b.target.dy);
-      if (dy != 0) return dy;
-      return a.target.dx.compareTo(b.target.dx);
-    });
+
+    final maxDist = (imageRect.shortestSide * 0.14).clamp(40.0, 96.0);
 
     final placed = <_CalloutLayout>[];
     for (var i = 0; i < pending.length; i++) {
       final item = pending[i];
-      final origin = _findFreeOrigin(
+      final origin = _findClearNearOrigin(
         target: item.target,
         size: item.size,
         bounds: imageRect,
         occupied: placed,
         index: i,
+        maxDist: maxDist,
       );
+      // 会遮挡已有标签 → 不显示
+      if (origin == null) continue;
       placed.add(
         _CalloutLayout(
           object: item.object,
@@ -588,9 +868,10 @@ class _LabeledPhoto extends StatelessWidget {
   static Offset _targetPoint(VisionObject o, int index, Rect imageRect) {
     if (o.bbox != null) {
       final b = o.bbox!;
+      // 锚在物体上半部中心，标签更容易压在物体上
       return Offset(
         imageRect.left + b.cx * imageRect.width,
-        imageRect.top + b.cy * imageRect.height,
+        imageRect.top + (b.y1 * 0.35 + b.y2 * 0.65) * imageRect.height,
       );
     }
     final col = index % 3;
@@ -603,30 +884,30 @@ class _LabeledPhoto extends StatelessWidget {
 
   static Size _estimateLabelSize(VisionObject o) {
     const enStyle = TextStyle(
-      fontSize: 11,
+      fontSize: 9,
       fontWeight: FontWeight.w700,
-      height: 1.15,
+      height: 1.1,
     );
     const zhStyle = TextStyle(
-      fontSize: 10,
+      fontSize: 8,
       fontWeight: FontWeight.w500,
-      height: 1.15,
+      height: 1.1,
     );
     final en = TextPainter(
       text: TextSpan(text: o.en, style: enStyle),
       textDirection: TextDirection.ltr,
       maxLines: null,
-    )..layout(maxWidth: 180);
+    )..layout(maxWidth: 140);
     final zh = TextPainter(
       text: TextSpan(text: o.zh, style: zhStyle),
       textDirection: TextDirection.ltr,
       maxLines: null,
-    )..layout(maxWidth: 180);
-    final w = (en.width > zh.width ? en.width : zh.width) + 14;
-    final h = en.height + zh.height + 10;
+    )..layout(maxWidth: 140);
+    final w = (en.width > zh.width ? en.width : zh.width) + 10;
+    final h = en.height + zh.height + 8;
     en.dispose();
     zh.dispose();
-    return Size(w.clamp(56.0, 200.0), h.clamp(30.0, 72.0));
+    return Size(w.clamp(44.0, 150.0), h.clamp(24.0, 56.0));
   }
 
   static Offset _clampOrigin(Offset o, Size size, Rect bounds) {
@@ -641,7 +922,7 @@ class _LabeledPhoto extends StatelessWidget {
     return Offset(left.toDouble(), top.toDouble());
   }
 
-  static bool _collides(Rect candidate, List<_CalloutLayout> occupied) {
+  static bool _overlapsAny(Rect candidate, List<_CalloutLayout> occupied) {
     final padded = candidate.inflate(_labelGap / 2);
     for (final other in occupied) {
       if (padded.overlaps(other.labelRect.inflate(_labelGap / 2))) {
@@ -651,7 +932,7 @@ class _LabeledPhoto extends StatelessWidget {
     return false;
   }
 
-  static List<Offset> _candidateOrigins({
+  static List<Offset> _nearCandidates({
     required Offset target,
     required Size size,
     required Rect bounds,
@@ -660,20 +941,20 @@ class _LabeledPhoto extends StatelessWidget {
     final hw = size.width / 2;
     final hh = size.height / 2;
     final raw = <Offset>[
-      Offset(target.dx - hw, target.dy - size.height - 18), // 上
-      Offset(target.dx - hw, target.dy + 18), // 下
-      Offset(target.dx - size.width - 14, target.dy - hh), // 左
-      Offset(target.dx + 14, target.dy - hh), // 右
-      Offset(target.dx - hw - 48, target.dy - size.height - 18),
-      Offset(target.dx - hw + 48, target.dy - size.height - 18),
-      Offset(target.dx - hw - 48, target.dy + 18),
-      Offset(target.dx - hw + 48, target.dy + 18),
-      Offset(target.dx - size.width - 14, target.dy - size.height - 8),
-      Offset(target.dx + 14, target.dy - size.height - 8),
-      Offset(target.dx - size.width - 14, target.dy + 8),
-      Offset(target.dx + 14, target.dy + 8),
+      Offset(target.dx - hw, target.dy - hh),
+      Offset(target.dx - hw, target.dy - size.height - 6),
+      Offset(target.dx - hw, target.dy + 6),
+      Offset(target.dx - size.width - 6, target.dy - hh),
+      Offset(target.dx + 6, target.dy - hh),
+      Offset(target.dx - hw - 28, target.dy - hh - 10),
+      Offset(target.dx - hw + 28, target.dy - hh - 10),
+      Offset(target.dx - hw - 28, target.dy - hh + 10),
+      Offset(target.dx - hw + 28, target.dy - hh + 10),
+      Offset(target.dx - hw - 44, target.dy - hh),
+      Offset(target.dx - hw + 44, target.dy - hh),
+      Offset(target.dx - hw, target.dy - hh - 22),
+      Offset(target.dx - hw, target.dy - hh + 22),
     ];
-    // 按序号旋转起点，减少大家都抢「正上方」
     final start = index % raw.length;
     final rotated = [
       ...raw.sublist(start),
@@ -684,59 +965,57 @@ class _LabeledPhoto extends StatelessWidget {
     ];
   }
 
-  static Offset _findFreeOrigin({
+  /// 只在物体附近找「完全不挡已有标签」的位置；找不到返回 null（丢弃该标签）。
+  static Offset? _findClearNearOrigin({
     required Offset target,
     required Size size,
     required Rect bounds,
     required List<_CalloutLayout> occupied,
     required int index,
+    required double maxDist,
   }) {
-    for (final origin in _candidateOrigins(
+    Offset? best;
+    var bestDist = double.infinity;
+
+    void consider(Offset origin) {
+      final rect = origin & size;
+      final dist = (rect.center - target).distance;
+      if (dist > maxDist) return;
+      if (_overlapsAny(rect, occupied)) return;
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = origin;
+      }
+    }
+
+    for (final origin in _nearCandidates(
       target: target,
       size: size,
       bounds: bounds,
       index: index,
     )) {
-      final rect = origin & size;
-      if (!_collides(rect, occupied)) return origin;
+      consider(origin);
     }
 
-    // 网格扫一遍：从上到下、左右交替
-    const stepY = 12.0;
-    const stepX = 16.0;
-    for (var top = bounds.top + 4;
-        top <= bounds.bottom - size.height - 4;
-        top += stepY) {
-      final lefts = <double>[
-        target.dx - size.width / 2,
-        bounds.left + 4,
-        bounds.right - size.width - 4,
-      ];
-      for (var x = bounds.left + 4;
-          x <= bounds.right - size.width - 4;
-          x += stepX) {
-        lefts.add(x);
-      }
-      for (final left in lefts) {
-        final origin = _clampOrigin(Offset(left, top), size, bounds);
-        if (!_collides(origin & size, occupied)) return origin;
+    if (best == null) {
+      const step = 8.0;
+      for (var dy = -maxDist; dy <= maxDist; dy += step) {
+        for (var dx = -maxDist; dx <= maxDist; dx += step) {
+          consider(
+            _clampOrigin(
+              Offset(
+                target.dx - size.width / 2 + dx,
+                target.dy - size.height / 2 + dy,
+              ),
+              size,
+              bounds,
+            ),
+          );
+        }
       }
     }
 
-    // 实在挤不下：接到已有标签下方成列
-    if (occupied.isNotEmpty) {
-      final last = occupied.last.labelRect;
-      return _clampOrigin(
-        Offset(last.left, last.bottom + _labelGap),
-        size,
-        bounds,
-      );
-    }
-    return _clampOrigin(
-      Offset(target.dx - size.width / 2, target.dy - size.height - 18),
-      size,
-      bounds,
-    );
+    return best;
   }
 }
 
@@ -770,20 +1049,20 @@ class _CalloutCard extends StatelessWidget {
       onTap: withHaptic(onTap, select: true),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 140),
-        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
+        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 3),
         decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: selected ? 1 : 0.96),
-          borderRadius: BorderRadius.circular(6),
+          color: Colors.white.withValues(alpha: selected ? 0.82 : 0.62),
+          borderRadius: BorderRadius.circular(5),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withValues(alpha: 0.16),
-              blurRadius: 6,
+              color: Colors.black.withValues(alpha: 0.14),
+              blurRadius: 4,
               offset: const Offset(0, 1),
             ),
           ],
         ),
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 180),
+          constraints: const BoxConstraints(maxWidth: 140),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -792,23 +1071,22 @@ class _CalloutCard extends StatelessWidget {
                 textAlign: TextAlign.center,
                 softWrap: true,
                 style: TextStyle(
-                  fontSize: 11,
+                  fontSize: 9,
                   fontWeight: FontWeight.w700,
-                  height: 1.15,
+                  height: 1.1,
                   color: selected
                       ? const Color(0xFF3F7D00)
                       : const Color(0xFF0F172A),
                 ),
               ),
-              const SizedBox(height: 1),
               Text(
                 object.zh,
                 textAlign: TextAlign.center,
                 softWrap: true,
                 style: const TextStyle(
-                  fontSize: 10,
+                  fontSize: 8,
                   fontWeight: FontWeight.w500,
-                  height: 1.15,
+                  height: 1.1,
                   color: Color(0xFF334155),
                 ),
               ),
