@@ -51,6 +51,10 @@ module.exports = {
     dailyQuota: Number(process.env.GENERATE_DAILY_QUOTA) || 1,
     retryMax: Number(process.env.LESSON_RETRY_MAX) || 2,
   },
+  /** 拍照识物每日次数（按用户时区日期） */
+  vision: {
+    dailyQuota: Number(process.env.VISION_DAILY_QUOTA) || 3,
+  },
   /** 百炼 Qwen-TTS（朗读） */
   tts: {
     model: process.env.TTS_MODEL || 'qwen3-tts-flash',

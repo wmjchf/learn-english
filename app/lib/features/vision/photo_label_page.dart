@@ -41,15 +41,51 @@ class _PhotoLabelPageState extends State<PhotoLabelPage> {
   VisionLabelResult? _result;
   VisionSceneEnglish? _scene;
   VisionObject? _selected;
+  /// 图上实际画出来的标签（避让丢弃的不进列表）
+  List<VisionObject> _visibleObjects = const [];
   final Set<String> _added = {};
   final Set<String> _adding = {};
+  /// null=未知；false 时拦截拍照/相册，不展示剩余次数。
+  bool? _canUseToday;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _pick(ImageSource.camera);
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      final ok = await _ensureQuota();
+      if (!mounted) return;
+      if (ok) {
+        await _pick(ImageSource.camera);
+      }
     });
+  }
+
+  Future<bool> _ensureQuota({bool forceRefresh = false}) async {
+    if (!forceRefresh && _canUseToday == false) {
+      _showExhausted();
+      return false;
+    }
+    try {
+      final ok = await _vision.canUseToday();
+      if (!mounted) return false;
+      _canUseToday = ok;
+      if (!ok) {
+        _showExhausted();
+        return false;
+      }
+      return true;
+    } catch (_) {
+      // 配额接口失败时不阻断，交给识别接口兜底
+      return true;
+    }
+  }
+
+  void _showExhausted() {
+    setState(() {
+      _error = VisionRepository.exhaustedHint;
+    });
+    AppToast.show(context, VisionRepository.exhaustedHint);
   }
 
   @override
@@ -91,6 +127,8 @@ class _PhotoLabelPageState extends State<PhotoLabelPage> {
 
   Future<void> _pick(ImageSource source) async {
     if (_picking || _labeling) return;
+    final ok = await _ensureQuota(forceRefresh: true);
+    if (!ok || !mounted) return;
     setState(() {
       _picking = true;
       _error = null;
@@ -119,6 +157,7 @@ class _PhotoLabelPageState extends State<PhotoLabelPage> {
         _sceneError = null;
         _sceneLoading = false;
         _selected = null;
+        _visibleObjects = const [];
         _added.clear();
         _error = null;
       });
@@ -149,7 +188,8 @@ class _PhotoLabelPageState extends State<PhotoLabelPage> {
       setState(() {
         _result = result;
         _labeling = false;
-        _selected = result.objects.isNotEmpty ? result.objects.first : null;
+        _visibleObjects = const [];
+        _selected = null;
         if (result.objects.isEmpty) {
           _error = '没识别到清晰物体，换个角度再拍试试';
         }
@@ -159,6 +199,17 @@ class _PhotoLabelPageState extends State<PhotoLabelPage> {
       }
     } catch (e) {
       if (!mounted) return;
+      final exhausted = e is ApiException &&
+          (e.code == 'VISION_QUOTA_EXCEEDED' || e.statusCode == 402);
+      if (exhausted) {
+        _canUseToday = false;
+        setState(() {
+          _labeling = false;
+          _error = VisionRepository.exhaustedHint;
+        });
+        AppToast.show(context, VisionRepository.exhaustedHint);
+        return;
+      }
       setState(() {
         _labeling = false;
         _error = e is ApiException ? e.message : '识别失败，请重试';
@@ -231,10 +282,24 @@ class _PhotoLabelPageState extends State<PhotoLabelPage> {
     return scene.placeZh.isNotEmpty ? scene.placeZh : scene.place;
   }
 
+  void _onVisibleObjects(List<VisionObject> visible) {
+    final next = visible.map((o) => o.lemma).join('|');
+    final prev = _visibleObjects.map((o) => o.lemma).join('|');
+    if (next == prev) return;
+    setState(() {
+      _visibleObjects = List<VisionObject>.from(visible);
+      if (_selected == null ||
+          !_visibleObjects.any((o) => o.lemma == _selected!.lemma)) {
+        _selected = _visibleObjects.isNotEmpty ? _visibleObjects.first : null;
+      }
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final selected = _selected;
     final busy = _picking || _labeling;
+    final listWords = _visibleObjects;
 
     return Scaffold(
       backgroundColor: _bg,
@@ -287,6 +352,7 @@ class _PhotoLabelPageState extends State<PhotoLabelPage> {
                     setState(() => _selected = o);
                     _speak(o.en);
                   },
+                  onVisibleObjects: _onVisibleObjects,
                 ),
                 if (_result?.scene.isNotEmpty == true) ...[
                   const SizedBox(height: 12),
@@ -328,14 +394,14 @@ class _PhotoLabelPageState extends State<PhotoLabelPage> {
                     ),
                   ),
                 ],
-                if (!_labeling && (_result?.objects.isNotEmpty ?? false)) ...[
+                if (!_labeling && listWords.isNotEmpty) ...[
                   const SizedBox(height: 20),
                   _SectionTitle(
                     title: '识别单词',
-                    subtitle: '共 ${_result!.objects.length} 个',
+                    subtitle: '共 ${listWords.length} 个',
                   ),
                   const SizedBox(height: 10),
-                  for (final o in _result!.objects)
+                  for (final o in listWords)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 8),
                       child: _WordRow(
@@ -351,6 +417,12 @@ class _PhotoLabelPageState extends State<PhotoLabelPage> {
                         onAdd: () => _addVocab(o),
                       ),
                     ),
+                ],
+                if (!_labeling &&
+                    (_result?.objects.isNotEmpty ?? false) &&
+                    (_sceneLoading ||
+                        _sceneError != null ||
+                        _scene != null)) ...[
                   const SizedBox(height: 16),
                   _SectionTitle(
                     title: '场景英语',
@@ -684,6 +756,7 @@ class _LabeledPhoto extends StatelessWidget {
     required this.objects,
     required this.selectedLemma,
     required this.onSelect,
+    required this.onVisibleObjects,
   });
 
   final Uint8List? bytes;
@@ -692,6 +765,7 @@ class _LabeledPhoto extends StatelessWidget {
   final List<VisionObject> objects;
   final String? selectedLemma;
   final ValueChanged<VisionObject> onSelect;
+  final ValueChanged<List<VisionObject>> onVisibleObjects;
 
   @override
   Widget build(BuildContext context) {
@@ -738,6 +812,16 @@ class _LabeledPhoto extends StatelessWidget {
                       imageSize ?? const Size(4, 3),
                       box,
                     );
+                    final layouts = labeling
+                        ? const <_CalloutLayout>[]
+                        : _resolveLayouts(objects, fitted);
+                    if (!labeling) {
+                      final visible =
+                          layouts.map((l) => l.object).toList(growable: false);
+                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                        onVisibleObjects(visible);
+                      });
+                    }
                     return Stack(
                       children: [
                         Positioned.fromRect(
@@ -768,12 +852,17 @@ class _LabeledPhoto extends StatelessWidget {
                             ),
                           ),
                         if (!labeling)
-                          ..._overlayTags(
-                            objects: objects,
-                            imageRect: fitted,
-                            selectedLemma: selectedLemma,
-                            onSelect: onSelect,
-                          ),
+                          for (final layout in layouts)
+                            Positioned(
+                              left: layout.labelRect.left,
+                              top: layout.labelRect.top,
+                              child: _CalloutCard(
+                                object: layout.object,
+                                selected:
+                                    layout.object.lemma == selectedLemma,
+                                onTap: () => onSelect(layout.object),
+                              ),
+                            ),
                       ],
                     );
                   },
@@ -798,30 +887,6 @@ class _LabeledPhoto extends StatelessWidget {
   }
 
   static const _labelGap = 6.0;
-
-  static List<Widget> _overlayTags({
-    required List<VisionObject> objects,
-    required Rect imageRect,
-    required String? selectedLemma,
-    required ValueChanged<VisionObject> onSelect,
-  }) {
-    if (objects.isEmpty) return const [];
-
-    final layouts = _resolveLayouts(objects, imageRect);
-
-    return [
-      for (final layout in layouts)
-        Positioned(
-          left: layout.labelRect.left,
-          top: layout.labelRect.top,
-          child: _CalloutCard(
-            object: layout.object,
-            selected: layout.object.lemma == selectedLemma,
-            onTap: () => onSelect(layout.object),
-          ),
-        ),
-    ];
-  }
 
   /// 标签贴着物体；附近摆不开（会挡已有标签）的直接不显示。
   static List<_CalloutLayout> _resolveLayouts(

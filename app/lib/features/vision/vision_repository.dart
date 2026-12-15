@@ -165,6 +165,14 @@ class VisionRepository {
 
   final ApiClient _api;
 
+  static const exhaustedHint = '今日用量已耗尽，明日自动刷新，请明天再来';
+
+  /// 是否还能识物（不用于展示剩余次数）。
+  Future<bool> canUseToday() async {
+    final json = await _api.get('/api/vision/quota', authed: true);
+    return json['canUse'] == true;
+  }
+
   Future<VisionLabelResult> labelImage({
     required String imageBase64,
     String mimeType = 'image/jpeg',
