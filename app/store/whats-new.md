@@ -1,5 +1,23 @@
 # App Store · What's New
 
+## 1.0.3（简体中文 · 可粘贴）
+
+```text
+本次更新：
+• 新增拍照识物：拍物体即可标注英文与中文，可加入生词本
+• 识别后提供场景地道英语小段与实用句，方便开口练
+• 图上标注与单词列表对齐，更清爽易读
+```
+
+## 1.0.3（English · optional）
+
+```text
+What's new in this version:
+• Photo labeling: snap objects to get EN + ZH labels, add to vocab
+• Scene-based idiomatic English and useful lines after recognition
+• On-image labels stay in sync with the word list
+```
+
 ## 1.0.2（简体中文 · 可粘贴）
 
 ```text
