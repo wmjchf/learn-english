@@ -8,6 +8,7 @@ import 'package:app_starter/core/ui/app_haptics.dart';
 import 'package:app_starter/core/ui/app_toast.dart';
 import 'package:app_starter/features/lesson/lesson_tts.dart';
 import 'package:app_starter/features/lesson/word_repository.dart';
+import 'package:app_starter/features/vision/labeled_photo_view.dart';
 import 'package:app_starter/features/vision/vision_repository.dart';
 
 /// 单条识物记录详情（只读回看）。
@@ -174,11 +175,12 @@ class _VisionRecordPageState extends State<VisionRecordPage> {
               : ListView(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
                   children: [
-                    _RecordPhoto(
+                    LabeledPhotoView(
                       bytes: _imageBytes,
                       imageSize: _imageSize,
                       objects: detail?.objects ?? const [],
                       selectedLemma: selected?.lemma,
+                      emptyHint: '图片加载中',
                       onSelect: (o) {
                         setState(() => _selected = o);
                         _speak(o.en);
@@ -244,118 +246,6 @@ class _VisionRecordPageState extends State<VisionRecordPage> {
                   ],
                 ),
     );
-  }
-}
-
-class _RecordPhoto extends StatelessWidget {
-  const _RecordPhoto({
-    required this.bytes,
-    required this.imageSize,
-    required this.objects,
-    required this.selectedLemma,
-    required this.onSelect,
-  });
-
-  final Uint8List? bytes;
-  final Size? imageSize;
-  final List<VisionObject> objects;
-  final String? selectedLemma;
-  final ValueChanged<VisionObject> onSelect;
-
-  @override
-  Widget build(BuildContext context) {
-    final aspect = (imageSize != null &&
-            imageSize!.width > 0 &&
-            imageSize!.height > 0)
-        ? imageSize!.width / imageSize!.height
-        : 4 / 3;
-
-    return AspectRatio(
-      aspectRatio: aspect.clamp(0.65, 1.6),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: const Color(0xFF0F172A),
-          borderRadius: BorderRadius.circular(16),
-        ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(16),
-          child: bytes == null
-              ? const Center(
-                  child: Icon(Icons.photo_outlined, color: Color(0xFF94A3B8)),
-                )
-              : LayoutBuilder(
-                  builder: (context, constraints) {
-                    final box = constraints.biggest;
-                    final fitted = _fitContain(
-                      imageSize ?? const Size(4, 3),
-                      box,
-                    );
-                    return Stack(
-                      children: [
-                        Positioned.fromRect(
-                          rect: fitted,
-                          child: Image.memory(
-                            bytes!,
-                            fit: BoxFit.fill,
-                            width: fitted.width,
-                            height: fitted.height,
-                            gaplessPlayback: true,
-                          ),
-                        ),
-                        for (final o in objects)
-                          if (o.bbox != null)
-                            Positioned(
-                              left: fitted.left +
-                                  o.bbox!.x1 * fitted.width,
-                              top: fitted.top +
-                                  o.bbox!.y1 * fitted.height -
-                                  28,
-                              child: GestureDetector(
-                                onTap: () => onSelect(o),
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                    vertical: 4,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: (o.lemma == selectedLemma
-                                            ? const Color(0xFF7AC70C)
-                                            : Colors.black)
-                                        .withValues(alpha: 0.55),
-                                    borderRadius: BorderRadius.circular(8),
-                                  ),
-                                  child: Text(
-                                    '${o.en} · ${o.zh}',
-                                    style: const TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w600,
-                                      color: Colors.white,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                      ],
-                    );
-                  },
-                ),
-        ),
-      ),
-    );
-  }
-
-  static Rect _fitContain(Size image, Size box) {
-    if (image.width <= 0 || image.height <= 0) {
-      return Offset.zero & box;
-    }
-    final scale = (box.width / image.width < box.height / image.height)
-        ? box.width / image.width
-        : box.height / image.height;
-    final w = image.width * scale;
-    final h = image.height * scale;
-    final left = (box.width - w) / 2;
-    final top = (box.height - h) / 2;
-    return Rect.fromLTWH(left, top, w, h);
   }
 }
 

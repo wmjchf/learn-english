@@ -16,22 +16,27 @@ class VisionBBox {
   double get cx => (x1 + x2) / 2;
   double get cy => (y1 + y2) / 2;
 
+  static double _n(dynamic v) {
+    if (v is num) return v.toDouble();
+    return double.tryParse('$v') ?? 0;
+  }
+
   factory VisionBBox.fromJson(dynamic raw) {
     if (raw is Map) {
       final m = Map<String, dynamic>.from(raw);
       return VisionBBox(
-        x1: (m['x1'] as num?)?.toDouble() ?? 0,
-        y1: (m['y1'] as num?)?.toDouble() ?? 0,
-        x2: (m['x2'] as num?)?.toDouble() ?? 0,
-        y2: (m['y2'] as num?)?.toDouble() ?? 0,
+        x1: _n(m['x1']),
+        y1: _n(m['y1']),
+        x2: _n(m['x2']),
+        y2: _n(m['y2']),
       );
     }
     if (raw is List && raw.length >= 4) {
       return VisionBBox(
-        x1: (raw[0] as num?)?.toDouble() ?? 0,
-        y1: (raw[1] as num?)?.toDouble() ?? 0,
-        x2: (raw[2] as num?)?.toDouble() ?? 0,
-        y2: (raw[3] as num?)?.toDouble() ?? 0,
+        x1: _n(raw[0]),
+        y1: _n(raw[1]),
+        x2: _n(raw[2]),
+        y2: _n(raw[3]),
       );
     }
     return const VisionBBox(x1: 0, y1: 0, x2: 0, y2: 0);
