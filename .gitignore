@@ -15,6 +15,7 @@ backend/npm-debug.log*
 backend/pnpm-debug.log*
 backend/gloss_bank.sql
 backend/*.dump.sql
+backend/data/
 
 # IDE / OS
 .idea/

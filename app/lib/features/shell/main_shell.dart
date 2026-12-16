@@ -1,13 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:app_starter/core/ui/app_haptics.dart';
-import 'package:app_starter/features/library/library_page.dart';
 import 'package:app_starter/features/shell/me_page.dart';
 import 'package:app_starter/features/today/today_page.dart';
 import 'package:app_starter/features/vision/photo_label_page.dart';
-import 'package:app_starter/features/vocab/vocab_page.dart';
 
-/// 主壳：底部 4 Tab + 中间拍照识物入口。
+/// 主壳：今日 / 我的 + 中间拍照识物入口。
 class MainShell extends StatefulWidget {
   const MainShell({super.key, this.initialIndex = 0});
 
@@ -27,7 +25,7 @@ class _MainShellState extends State<MainShell> {
   @override
   void initState() {
     super.initState();
-    _index = widget.initialIndex.clamp(0, 3);
+    _index = widget.initialIndex.clamp(0, 1);
   }
 
   void _openCamera() {
@@ -47,8 +45,6 @@ class _MainShellState extends State<MainShell> {
         index: _index,
         children: const [
           TodayPage(),
-          LibraryPage(),
-          VocabPage(),
           MePage(),
         ],
       ),
@@ -69,24 +65,12 @@ class _MainShellState extends State<MainShell> {
                   selected: _index == 0,
                   onTap: () => setState(() => _index = 0),
                 ),
-                _TabItem(
-                  asset: 'assets/icons/tab_library.svg',
-                  label: '文章库',
-                  selected: _index == 1,
-                  onTap: () => setState(() => _index = 1),
-                ),
                 _CameraTabItem(onTap: _openCamera),
-                _TabItem(
-                  asset: 'assets/icons/tab_vocab.svg',
-                  label: '生词本',
-                  selected: _index == 2,
-                  onTap: () => setState(() => _index = 2),
-                ),
                 _TabItem(
                   asset: 'assets/icons/tab_me.svg',
                   label: '我的',
-                  selected: _index == 3,
-                  onTap: () => setState(() => _index = 3),
+                  selected: _index == 1,
+                  onTap: () => setState(() => _index = 1),
                 ),
               ],
             ),

@@ -127,14 +127,38 @@ class _VocabPageState extends State<VocabPage> {
                       physics: const AlwaysScrollableScrollPhysics(),
                       padding: const EdgeInsets.fromLTRB(24, 20, 24, 24),
                       children: [
-                        const Text(
-                          '生词本',
-                          style: TextStyle(
-                            fontSize: 28,
-                            fontWeight: FontWeight.w700,
-                            color: _text,
-                            height: 34 / 28,
-                          ),
+                        Row(
+                          children: [
+                            if (Navigator.of(context).canPop()) ...[
+                              IconButton(
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(
+                                  minWidth: 36,
+                                  minHeight: 36,
+                                ),
+                                onPressed: withHaptic(
+                                  () => Navigator.of(context).pop(),
+                                ),
+                                icon: const Icon(
+                                  Icons.arrow_back_ios_new_rounded,
+                                  size: 18,
+                                  color: _text,
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                            ],
+                            const Expanded(
+                              child: Text(
+                                '生词本',
+                                style: TextStyle(
+                                  fontSize: 28,
+                                  fontWeight: FontWeight.w700,
+                                  color: _text,
+                                  height: 34 / 28,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                         const SizedBox(height: 8),
                         const Text(

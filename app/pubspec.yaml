@@ -41,6 +41,7 @@ dependencies:
   flutter_svg: ^2.3.0
   image_picker: ^1.2.0
   flutter_image_compress: ^2.4.0
+  gal: ^3.0.2
 
 dev_dependencies:
   flutter_test:

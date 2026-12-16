@@ -97,6 +97,39 @@ class ApiClient {
         authed: authed,
       );
 
+  /// 拉取原始字节（如识物历史图片），带登录态。
+  Future<List<int>> getBytes(
+    String path, {
+    bool authed = false,
+  }) async {
+    var token = authed
+        ? (await AuthRepository().readSession())?.accessToken
+        : null;
+    var res = await _send('GET', path, accessToken: token);
+    if (res.statusCode == 401 && token != null) {
+      final next = await AuthRepository.tryRefreshAccessToken();
+      if (next != null) {
+        token = next;
+        res = await _send('GET', path, accessToken: token);
+      } else {
+        await AuthRepository.handleSessionExpired(
+          message: _peekMessage(res) ?? '登录已过期，请重新登录',
+        );
+        throw ApiException(
+          _peekMessage(res) ?? '登录已过期，请重新登录',
+          statusCode: 401,
+        );
+      }
+    }
+    if (res.statusCode >= 200 && res.statusCode < 300) {
+      return res.bodyBytes;
+    }
+    throw ApiException(
+      _peekMessage(res) ?? '请求失败',
+      statusCode: res.statusCode,
+    );
+  }
+
   Future<Map<String, dynamic>> _request(
     String method,
     String path, {

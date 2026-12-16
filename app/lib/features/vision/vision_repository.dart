@@ -80,10 +80,12 @@ class VisionLabelResult {
   const VisionLabelResult({
     required this.objects,
     this.scene = '',
+    this.recordId,
   });
 
   final List<VisionObject> objects;
   final String scene;
+  final int? recordId;
 
   factory VisionLabelResult.fromJson(Map<String, dynamic>? json) {
     final raw = json?['objects'];
@@ -96,9 +98,103 @@ class VisionLabelResult {
         }
       }
     }
+    final rid = json?['recordId'] ?? json?['record_id'];
     return VisionLabelResult(
       objects: list,
       scene: (json?['scene'] as String? ?? '').trim(),
+      recordId: rid is num ? rid.toInt() : int.tryParse('$rid'),
+    );
+  }
+}
+
+class VisionRecordSummary {
+  const VisionRecordSummary({
+    required this.id,
+    required this.objectCount,
+    this.scene = '',
+    this.place = '',
+    this.placeZh = '',
+    this.createdAt,
+    this.hasSceneEnglish = false,
+  });
+
+  final int id;
+  final int objectCount;
+  final String scene;
+  final String place;
+  final String placeZh;
+  final DateTime? createdAt;
+  final bool hasSceneEnglish;
+
+  String get title {
+    if (placeZh.isNotEmpty) return placeZh;
+    if (place.isNotEmpty) return place;
+    if (scene.isNotEmpty) return scene;
+    return '识物记录';
+  }
+
+  factory VisionRecordSummary.fromJson(Map<String, dynamic>? json) {
+    final rawAt = json?['createdAt'] ?? json?['created_at'];
+    DateTime? at;
+    if (rawAt is String && rawAt.isNotEmpty) {
+      at = DateTime.tryParse(rawAt)?.toLocal();
+    }
+    return VisionRecordSummary(
+      id: (json?['id'] as num?)?.toInt() ?? 0,
+      objectCount: (json?['objectCount'] as num?)?.toInt() ??
+          (json?['object_count'] as num?)?.toInt() ??
+          0,
+      scene: (json?['scene'] as String? ?? '').trim(),
+      place: (json?['place'] as String? ?? '').trim(),
+      placeZh: ((json?['placeZh'] ?? json?['place_zh']) as String? ?? '')
+          .trim(),
+      createdAt: at,
+      hasSceneEnglish: json?['hasSceneEnglish'] == true ||
+          json?['has_scene_english'] == true,
+    );
+  }
+}
+
+class VisionRecordDetail {
+  const VisionRecordDetail({
+    required this.id,
+    required this.objects,
+    this.scene = '',
+    this.sceneEnglish,
+    this.createdAt,
+  });
+
+  final int id;
+  final List<VisionObject> objects;
+  final String scene;
+  final VisionSceneEnglish? sceneEnglish;
+  final DateTime? createdAt;
+
+  factory VisionRecordDetail.fromJson(Map<String, dynamic>? json) {
+    final raw = json?['objects'];
+    final list = <VisionObject>[];
+    if (raw is List) {
+      for (final item in raw) {
+        if (item is Map) {
+          final o = VisionObject.fromJson(Map<String, dynamic>.from(item));
+          if (o.en.isNotEmpty) list.add(o);
+        }
+      }
+    }
+    final rawAt = json?['createdAt'] ?? json?['created_at'];
+    DateTime? at;
+    if (rawAt is String && rawAt.isNotEmpty) {
+      at = DateTime.tryParse(rawAt)?.toLocal();
+    }
+    final sceneRaw = json?['sceneEnglish'] ?? json?['scene_english'];
+    return VisionRecordDetail(
+      id: (json?['id'] as num?)?.toInt() ?? 0,
+      objects: list,
+      scene: (json?['scene'] as String? ?? '').trim(),
+      sceneEnglish: sceneRaw is Map
+          ? VisionSceneEnglish.fromJson(Map<String, dynamic>.from(sceneRaw))
+          : null,
+      createdAt: at,
     );
   }
 }
@@ -191,15 +287,47 @@ class VisionRepository {
   Future<VisionSceneEnglish> sceneEnglish({
     required List<VisionObject> objects,
     String scene = '',
+    int? recordId,
   }) async {
     final json = await _api.post(
       '/api/vision/scene-english',
       body: {
         'scene': scene,
         'objects': objects.map((o) => o.toJson()).toList(),
+        'recordId': ?recordId,
       },
       authed: true,
     );
     return VisionSceneEnglish.fromJson(json);
+  }
+
+  Future<List<VisionRecordSummary>> listRecords() async {
+    final json = await _api.get('/api/vision/records', authed: true);
+    final raw = json['items'];
+    final list = <VisionRecordSummary>[];
+    if (raw is List) {
+      for (final item in raw) {
+        if (item is Map) {
+          final row = VisionRecordSummary.fromJson(
+            Map<String, dynamic>.from(item),
+          );
+          if (row.id > 0) list.add(row);
+        }
+      }
+    }
+    return list;
+  }
+
+  Future<VisionRecordDetail> getRecord(int id) async {
+    final json = await _api.get('/api/vision/records/$id', authed: true);
+    final item = json['item'];
+    if (item is! Map) {
+      throw ApiException('记录不存在', statusCode: 404);
+    }
+    return VisionRecordDetail.fromJson(Map<String, dynamic>.from(item));
+  }
+
+  Future<List<int>> fetchRecordImage(int id) {
+    return _api.getBytes('/api/vision/records/$id/image', authed: true);
   }
 }

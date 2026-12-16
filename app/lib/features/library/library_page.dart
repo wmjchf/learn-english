@@ -166,8 +166,26 @@ class _LibraryPageState extends State<LibraryPage> {
                       padding: const EdgeInsets.fromLTRB(24, 20, 24, 24),
                       children: [
                         Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                          crossAxisAlignment: CrossAxisAlignment.center,
                           children: [
+                            if (Navigator.of(context).canPop()) ...[
+                              IconButton(
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(
+                                  minWidth: 36,
+                                  minHeight: 36,
+                                ),
+                                onPressed: withHaptic(
+                                  () => Navigator.of(context).pop(),
+                                ),
+                                icon: const Icon(
+                                  Icons.arrow_back_ios_new_rounded,
+                                  size: 18,
+                                  color: _text,
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                            ],
                             const Expanded(
                               child: Text(
                                 '文章库',

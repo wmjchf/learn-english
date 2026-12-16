@@ -8,10 +8,13 @@ import 'package:app_starter/features/onboarding/bank_repository.dart';
 import 'package:app_starter/features/onboarding/guide_page.dart';
 import 'package:app_starter/features/onboarding/plan_repository.dart';
 import 'package:app_starter/features/onboarding/self_assess_page.dart';
+import 'package:app_starter/features/library/library_page.dart';
 import 'package:app_starter/features/profile/edit_profile_page.dart';
 import 'package:app_starter/features/profile/me_models.dart';
 import 'package:app_starter/features/profile/me_repository.dart';
 import 'package:app_starter/features/profile/plan_edit_sheets.dart';
+import 'package:app_starter/features/vision/vision_history_page.dart';
+import 'package:app_starter/features/vocab/vocab_page.dart';
 import 'package:app_starter/core/ui/app_buttons.dart';
 import 'package:app_starter/core/ui/app_haptics.dart';
 
@@ -191,6 +194,24 @@ class _MePageState extends State<MePage> {
       ),
     );
     if (changed == true && mounted) _load();
+  }
+
+  void _openLibrary() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const LibraryPage()),
+    );
+  }
+
+  void _openVocab() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const VocabPage()),
+    );
+  }
+
+  void _openVisionHistory() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const VisionHistoryPage()),
+    );
   }
 
   void _reassess() {
@@ -395,6 +416,44 @@ class _MePageState extends State<MePage> {
                               ),
                             ),
                           ],
+                        ),
+                        const SizedBox(height: 16),
+                        const Text(
+                          '学习',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: _meta,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Container(
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(color: _border),
+                          ),
+                          child: Column(
+                            children: [
+                              _SettingRow(
+                                title: '文章库',
+                                subtitle: '读过的短文都在这',
+                                onTap: _openLibrary,
+                              ),
+                              const Divider(height: 1, color: _divider),
+                              _SettingRow(
+                                title: '生词本',
+                                subtitle: '到期复习与闪卡',
+                                onTap: _openVocab,
+                              ),
+                              const Divider(height: 1, color: _divider),
+                              _SettingRow(
+                                title: '识物记录',
+                                subtitle: '拍过的物体与场景英语',
+                                onTap: _openVisionHistory,
+                              ),
+                            ],
+                          ),
                         ),
                         const SizedBox(height: 16),
                         const Text(

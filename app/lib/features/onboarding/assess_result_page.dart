@@ -40,7 +40,7 @@ class AssessResultPage extends StatelessWidget {
     if (reassess) {
       Navigator.of(context).pushAndRemoveUntil(
         MaterialPageRoute<void>(
-          builder: (_) => const MainShell(initialIndex: 3),
+          builder: (_) => const MainShell(initialIndex: 1),
         ),
         (_) => false,
       );

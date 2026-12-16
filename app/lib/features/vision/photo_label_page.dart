@@ -3,7 +3,9 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_image_compress/flutter_image_compress.dart';
+import 'package:gal/gal.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:app_starter/core/network/api_client.dart';
 import 'package:app_starter/core/ui/app_haptics.dart';
@@ -30,11 +32,13 @@ class _PhotoLabelPageState extends State<PhotoLabelPage> {
   final _vision = VisionRepository();
   final _words = WordRepository();
   final _tts = LessonTts();
+  final _photoKey = GlobalKey();
 
   Uint8List? _imageBytes;
   Size? _imageSize;
   bool _picking = false;
   bool _labeling = false;
+  bool _saving = false;
   bool _sceneLoading = false;
   String? _error;
   String? _sceneError;
@@ -227,6 +231,7 @@ class _PhotoLabelPageState extends State<PhotoLabelPage> {
       final scene = await _vision.sceneEnglish(
         objects: result.objects,
         scene: result.scene,
+        recordId: result.recordId,
       );
       if (!mounted) return;
       setState(() {
@@ -250,6 +255,53 @@ class _PhotoLabelPageState extends State<PhotoLabelPage> {
       await _tts.speakWord(t);
     } else {
       await _tts.speak(t);
+    }
+  }
+
+  Future<void> _savePhoto() async {
+    if (_imageBytes == null || _saving || _labeling) return;
+    setState(() => _saving = true);
+    try {
+      final has = await Gal.hasPermission();
+      if (!has) {
+        final ok = await Gal.requestPermission();
+        if (!ok) {
+          if (mounted) AppToast.show(context, '需要相册权限才能保存');
+          return;
+        }
+      }
+
+      Uint8List bytes;
+      final boundary =
+          _photoKey.currentContext?.findRenderObject() as RenderRepaintBoundary?;
+      if (boundary != null && boundary.hasSize) {
+        final image = await boundary.toImage(pixelRatio: 3);
+        final data = await image.toByteData(format: ui.ImageByteFormat.png);
+        image.dispose();
+        if (data == null) {
+          throw StateError('capture failed');
+        }
+        bytes = data.buffer.asUint8List();
+      } else {
+        bytes = _imageBytes!;
+      }
+
+      final name = 'youxi_${DateTime.now().millisecondsSinceEpoch}';
+      await Gal.putImageBytes(bytes, name: name);
+      if (mounted) AppToast.show(context, '已保存到相册');
+    } on GalException catch (e) {
+      if (!mounted) return;
+      final msg = switch (e.type) {
+        GalExceptionType.permissionDenied => '需要相册权限才能保存',
+        GalExceptionType.notEnoughSpace => '存储空间不足',
+        GalExceptionType.notSupportedFormat => '图片格式不支持保存',
+        GalExceptionType.unexpected => '保存失败，请重试',
+      };
+      AppToast.show(context, msg);
+    } catch (_) {
+      if (mounted) AppToast.show(context, '保存失败，请重试');
+    } finally {
+      if (mounted) setState(() => _saving = false);
     }
   }
 
@@ -298,8 +350,9 @@ class _PhotoLabelPageState extends State<PhotoLabelPage> {
   @override
   Widget build(BuildContext context) {
     final selected = _selected;
-    final busy = _picking || _labeling;
+    final busy = _picking || _labeling || _saving;
     final listWords = _visibleObjects;
+    final canSave = _imageBytes != null && !_labeling && !_saving;
 
     return Scaffold(
       backgroundColor: _bg,
@@ -343,6 +396,7 @@ class _PhotoLabelPageState extends State<PhotoLabelPage> {
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
               children: [
                 _LabeledPhoto(
+                  captureKey: _photoKey,
                   bytes: _imageBytes,
                   imageSize: _imageSize,
                   labeling: _labeling,
@@ -461,28 +515,72 @@ class _PhotoLabelPageState extends State<PhotoLabelPage> {
             child: Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
               child: SizedBox(
-                width: double.infinity,
                 height: 48,
-                child: FilledButton.icon(
-                  onPressed: busy
-                      ? null
-                      : withHaptic(() => _pick(ImageSource.camera)),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: _brand,
-                    foregroundColor: Colors.white,
-                    disabledBackgroundColor: _brand.withValues(alpha: 0.4),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: FilledButton.icon(
+                        onPressed: busy
+                            ? null
+                            : withHaptic(() => _pick(ImageSource.camera)),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: _brand,
+                          foregroundColor: Colors.white,
+                          disabledBackgroundColor:
+                              _brand.withValues(alpha: 0.4),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        icon: const Icon(Icons.photo_camera_outlined, size: 20),
+                        label: Text(
+                          _imageBytes == null ? '打开相机' : '再拍一张',
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
                     ),
-                  ),
-                  icon: const Icon(Icons.photo_camera_outlined, size: 20),
-                  label: Text(
-                    _imageBytes == null ? '打开相机' : '再拍一张',
-                    style: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: canSave
+                            ? withHaptic(_savePhoto)
+                            : null,
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: _text,
+                          disabledForegroundColor:
+                              _meta.withValues(alpha: 0.5),
+                          side: BorderSide(
+                            color: canSave
+                                ? const Color(0xFFCBD5E1)
+                                : const Color(0xFFE2E8F0),
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        icon: _saving
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: _meta,
+                                ),
+                              )
+                            : const Icon(Icons.download_outlined, size: 20),
+                        label: Text(
+                          _saving ? '保存中' : '保存图片',
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
                     ),
-                  ),
+                  ],
                 ),
               ),
             ),
@@ -748,8 +846,35 @@ class _SceneEnglishBlock extends StatelessWidget {
   }
 }
 
+class _PhotoWatermark extends StatelessWidget {
+  const _PhotoWatermark();
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      child: Text(
+        '有戏单词app',
+        style: TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0.2,
+          color: Colors.white.withValues(alpha: 0.82),
+          shadows: const [
+            Shadow(
+              color: Color(0x99000000),
+              blurRadius: 6,
+              offset: Offset(0, 1),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _LabeledPhoto extends StatelessWidget {
   const _LabeledPhoto({
+    this.captureKey,
     required this.bytes,
     required this.imageSize,
     required this.labeling,
@@ -759,6 +884,8 @@ class _LabeledPhoto extends StatelessWidget {
     required this.onVisibleObjects,
   });
 
+  /// 只包住照片+标注内容，不含外层圆角裁剪，保存时才是直角图。
+  final GlobalKey? captureKey;
   final Uint8List? bytes;
   final Size? imageSize;
   final bool labeling;
@@ -826,43 +953,60 @@ class _LabeledPhoto extends StatelessWidget {
                       children: [
                         Positioned.fromRect(
                           rect: fitted,
-                          child: Image.memory(
-                            bytes!,
-                            fit: BoxFit.fill,
-                            width: fitted.width,
-                            height: fitted.height,
-                            gaplessPlayback: true,
+                          child: RepaintBoundary(
+                            key: captureKey,
+                            child: SizedBox(
+                              width: fitted.width,
+                              height: fitted.height,
+                              child: Stack(
+                                clipBehavior: Clip.none,
+                                children: [
+                                  Positioned.fill(
+                                    child: Image.memory(
+                                      bytes!,
+                                      fit: BoxFit.fill,
+                                      gaplessPlayback: true,
+                                    ),
+                                  ),
+                                  if (labeling)
+                                    const ColoredBox(
+                                      color: Color(0x660F172A),
+                                      child: Center(
+                                        child: SizedBox(
+                                          width: 28,
+                                          height: 28,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2.5,
+                                            color: Color(0xFF7AC70C),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  if (!labeling)
+                                    for (final layout in layouts)
+                                      Positioned(
+                                        left: layout.labelRect.left -
+                                            fitted.left,
+                                        top: layout.labelRect.top -
+                                            fitted.top,
+                                        child: _CalloutCard(
+                                          object: layout.object,
+                                          selected: layout.object.lemma ==
+                                              selectedLemma,
+                                          onTap: () =>
+                                              onSelect(layout.object),
+                                        ),
+                                      ),
+                                  const Positioned(
+                                    right: 10,
+                                    bottom: 10,
+                                    child: _PhotoWatermark(),
+                                  ),
+                                ],
+                              ),
+                            ),
                           ),
                         ),
-                        if (labeling)
-                          Positioned.fromRect(
-                            rect: fitted,
-                            child: const ColoredBox(
-                              color: Color(0x660F172A),
-                              child: Center(
-                                child: SizedBox(
-                                  width: 28,
-                                  height: 28,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2.5,
-                                    color: Color(0xFF7AC70C),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        if (!labeling)
-                          for (final layout in layouts)
-                            Positioned(
-                              left: layout.labelRect.left,
-                              top: layout.labelRect.top,
-                              child: _CalloutCard(
-                                object: layout.object,
-                                selected:
-                                    layout.object.lemma == selectedLemma,
-                                onTap: () => onSelect(layout.object),
-                              ),
-                            ),
                       ],
                     );
                   },
