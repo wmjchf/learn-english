@@ -4,6 +4,7 @@ const visionLabelService = require('../services/visionLabelService');
 const visionSceneService = require('../services/visionSceneService');
 const visionQuotaService = require('../services/visionQuotaService');
 const visionRecordService = require('../services/visionRecordService');
+const analyticsService = require('../services/analyticsService');
 
 const router = express.Router();
 
@@ -116,6 +117,18 @@ router.post('/label', async (req, res, next) => {
         recordId = saved.id;
       } catch (saveErr) {
         console.error('[vision] save record failed', saveErr);
+      }
+    }
+
+    // 识物埋点：有结果才记（空识别不计入）
+    if (Array.isArray(data.objects) && data.objects.length > 0) {
+      try {
+        await analyticsService.trackVisionLabel(req.auth.userId, {
+          objectCount: data.objects.length,
+          recordId,
+        });
+      } catch (trackErr) {
+        console.error('[vision] analytics failed', trackErr);
       }
     }
 

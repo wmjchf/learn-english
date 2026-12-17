@@ -1,5 +1,23 @@
 # App Store · What's New
 
+## 1.0.4（简体中文 · 可粘贴）
+
+```text
+本次更新：
+• 识物结果可保存到相册，带「有戏单词」水印
+• 「我的」里可查看识物记录，回看标注与场景英语
+• 文章库、生词本收进「我的」，底部导航更简洁
+```
+
+## 1.0.4（English · optional）
+
+```text
+What's new in this version:
+• Save labeled photos to your album with a Youxi watermark
+• Review past photo-labeling records under Me
+• Library and vocab moved into Me for a cleaner tab bar
+```
+
 ## 1.0.3（简体中文 · 可粘贴）
 
 ```text

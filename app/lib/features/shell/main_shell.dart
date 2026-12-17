@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:app_starter/core/ui/app_haptics.dart';
+import 'package:app_starter/features/analytics/analytics_repository.dart';
 import 'package:app_starter/features/shell/me_page.dart';
 import 'package:app_starter/features/today/today_page.dart';
 import 'package:app_starter/features/vision/photo_label_page.dart';
@@ -15,8 +18,9 @@ class MainShell extends StatefulWidget {
   State<MainShell> createState() => _MainShellState();
 }
 
-class _MainShellState extends State<MainShell> {
+class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
   late int _index;
+  final _analytics = AnalyticsRepository();
 
   static const _active = Color(0xFF7AC70C);
   static const _inactive = Color(0xFF8A94A6);
@@ -26,6 +30,21 @@ class _MainShellState extends State<MainShell> {
   void initState() {
     super.initState();
     _index = widget.initialIndex.clamp(0, 1);
+    WidgetsBinding.instance.addObserver(this);
+    unawaited(_analytics.ping());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_analytics.ping());
+    }
   }
 
   void _openCamera() {

@@ -18,6 +18,7 @@ const streakRouter = require('./routes/streak');
 const llmRouter = require('./routes/llm');
 const ttsRouter = require('./routes/tts');
 const visionRouter = require('./routes/vision');
+const analyticsRouter = require('./routes/analytics');
 
 const app = express();
 const publicDir = path.join(__dirname, '..', 'public');
@@ -58,6 +59,12 @@ app.get('/terms-of-use', sendTerms);
 app.get('/eula', sendTerms);
 app.get('/terms.html', sendTerms);
 
+const sendAdmin = (_req, res) => {
+  res.sendFile(path.join(publicDir, 'admin.html'));
+};
+app.get('/admin', sendAdmin);
+app.get('/admin.html', sendAdmin);
+
 app.use('/api', healthRouter);
 app.use('/api/auth', authRouter);
 app.use('/api/catalog', catalogRouter);
@@ -75,6 +82,7 @@ app.use('/api/streak', streakRouter);
 app.use('/api/llm', llmRouter);
 app.use('/api/tts', ttsRouter);
 app.use('/api/vision', visionRouter);
+app.use('/api/analytics', analyticsRouter);
 
 app.use((err, _req, res, _next) => {
   console.error(err);

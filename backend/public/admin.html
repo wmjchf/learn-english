@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="robots" content="noindex,nofollow" />
+  <title>数据后台 - 有戏单词</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --text: #0f172a;
+      --muted: #64748b;
+      --meta: #94a3b8;
+      --brand: #7ac70c;
+      --brand-deep: #4d7c0f;
+      --line: #e2e8f0;
+      --danger: #dc2626;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+        "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      font-size: 15px;
+    }
+    .wrap {
+      max-width: 880px;
+      margin: 0 auto;
+      padding: calc(28px + env(safe-area-inset-top, 0px))
+        max(20px, env(safe-area-inset-right, 0px))
+        calc(48px + env(safe-area-inset-bottom, 0px))
+        max(20px, env(safe-area-inset-left, 0px));
+    }
+    h1 {
+      margin: 0 0 6px;
+      font-size: 28px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+    .sub {
+      margin: 0 0 24px;
+      color: var(--muted);
+      font-size: 14px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      padding: 20px;
+    }
+    .login label {
+      display: block;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--muted);
+      margin-bottom: 8px;
+    }
+    .row {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    input[type="password"] {
+      flex: 1;
+      min-width: 200px;
+      height: 44px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 0 14px;
+      font-size: 15px;
+      outline: none;
+    }
+    input[type="password"]:focus {
+      border-color: var(--brand);
+    }
+    button {
+      height: 44px;
+      border: 0;
+      border-radius: 12px;
+      padding: 0 18px;
+      font-size: 15px;
+      font-weight: 700;
+      cursor: pointer;
+      background: var(--brand);
+      color: #fff;
+    }
+    button.secondary {
+      background: #fff;
+      color: var(--text);
+      border: 1px solid var(--line);
+    }
+    button:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    .err {
+      margin-top: 12px;
+      color: var(--danger);
+      font-size: 14px;
+    }
+    .hidden { display: none !important; }
+    .toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 16px;
+      flex-wrap: wrap;
+    }
+    .toolbar .meta {
+      color: var(--meta);
+      font-size: 13px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 12px;
+    }
+    @media (max-width: 640px) {
+      .grid { grid-template-columns: 1fr; }
+    }
+    .metric {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      padding: 18px 16px;
+    }
+    .metric .label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--meta);
+      margin-bottom: 8px;
+    }
+    .metric .value {
+      font-size: 32px;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      line-height: 1.1;
+    }
+    .metric .hint {
+      margin-top: 8px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .foot {
+      margin-top: 16px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>数据后台</h1>
+    <p class="sub">有戏单词 · 日活 / 月活 / 识物</p>
+
+    <section id="loginView" class="card login">
+      <label for="token">后台口令（ADMIN_TOKEN）</label>
+      <div class="row">
+        <input id="token" type="password" placeholder="输入口令" autocomplete="current-password" />
+        <button id="loginBtn" type="button">进入</button>
+      </div>
+      <div id="loginErr" class="err hidden"></div>
+    </section>
+
+    <section id="dashView" class="hidden">
+      <div class="toolbar">
+        <div class="meta" id="asOf">—</div>
+        <div class="row">
+          <button id="refreshBtn" class="secondary" type="button">刷新</button>
+          <button id="logoutBtn" class="secondary" type="button">退出</button>
+        </div>
+      </div>
+      <div class="grid">
+        <div class="metric">
+          <div class="label">日活 DAU</div>
+          <div class="value" id="dau">—</div>
+          <div class="hint">今日打开过 App 的去重用户</div>
+        </div>
+        <div class="metric">
+          <div class="label">月活 MAU</div>
+          <div class="value" id="mau">—</div>
+          <div class="hint">本月打开过 App 的去重用户</div>
+        </div>
+        <div class="metric">
+          <div class="label">今日识物</div>
+          <div class="value" id="visionToday">—</div>
+          <div class="hint">识别成功且有结果的次数</div>
+        </div>
+      </div>
+      <p class="foot" id="visionFoot">本月识物 — · 累计 —</p>
+      <div id="dashErr" class="err hidden"></div>
+    </section>
+  </div>
+
+  <script>
+    const KEY = 'youxi_admin_token';
+    const $ = (id) => document.getElementById(id);
+
+    function getToken() {
+      return sessionStorage.getItem(KEY) || '';
+    }
+    function setToken(v) {
+      sessionStorage.setItem(KEY, v);
+    }
+    function clearToken() {
+      sessionStorage.removeItem(KEY);
+    }
+
+    function showLogin(err) {
+      $('loginView').classList.remove('hidden');
+      $('dashView').classList.add('hidden');
+      const box = $('loginErr');
+      if (err) {
+        box.textContent = err;
+        box.classList.remove('hidden');
+      } else {
+        box.classList.add('hidden');
+      }
+    }
+
+    function showDash() {
+      $('loginView').classList.add('hidden');
+      $('dashView').classList.remove('hidden');
+      $('dashErr').classList.add('hidden');
+    }
+
+    async function fetchSummary(token) {
+      const res = await fetch('/api/analytics/summary', {
+        headers: { 'X-Admin-Token': token },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const msg = data.message || ('请求失败 ' + res.status);
+        const err = new Error(msg);
+        err.status = res.status;
+        throw err;
+      }
+      return data.summary;
+    }
+
+    function render(summary) {
+      $('dau').textContent = String(summary.dau ?? 0);
+      $('mau').textContent = String(summary.mau ?? 0);
+      $('visionToday').textContent = String(summary.vision?.today ?? 0);
+      $('visionFoot').textContent =
+        '本月识物 ' + (summary.vision?.month ?? 0) +
+        ' · 累计 ' + (summary.vision?.total ?? 0);
+      $('asOf').textContent =
+        '统计日 ' + (summary.localDate || '—') +
+        ' · ' + (summary.timezone || 'Asia/Shanghai');
+    }
+
+    async function loadDash() {
+      const token = getToken();
+      if (!token) {
+        showLogin();
+        return;
+      }
+      try {
+        const summary = await fetchSummary(token);
+        showDash();
+        render(summary);
+      } catch (e) {
+        clearToken();
+        showLogin(e.message || '口令无效');
+      }
+    }
+
+    $('loginBtn').addEventListener('click', async () => {
+      const token = $('token').value.trim();
+      if (!token) {
+        showLogin('请输入口令');
+        return;
+      }
+      $('loginBtn').disabled = true;
+      try {
+        const summary = await fetchSummary(token);
+        setToken(token);
+        showDash();
+        render(summary);
+      } catch (e) {
+        showLogin(e.message || '口令无效');
+      } finally {
+        $('loginBtn').disabled = false;
+      }
+    });
+
+    $('token').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') $('loginBtn').click();
+    });
+    $('refreshBtn').addEventListener('click', loadDash);
+    $('logoutBtn').addEventListener('click', () => {
+      clearToken();
+      $('token').value = '';
+      showLogin();
+    });
+
+    loadDash();
+  </script>
+</body>
+</html>

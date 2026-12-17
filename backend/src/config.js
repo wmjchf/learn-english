@@ -61,4 +61,8 @@ module.exports = {
     voice: process.env.TTS_VOICE || 'Cherry',
     languageType: process.env.TTS_LANGUAGE_TYPE || 'English',
   },
+  /** 官网数据后台口令（/admin） */
+  admin: {
+    token: process.env.ADMIN_TOKEN || '',
+  },
 };
