@@ -1,5 +1,21 @@
 # App Store · What's New
 
+## 1.0.5（简体中文 · 可粘贴）
+
+```text
+本次更新：
+• 体验与稳定性改进
+• 优化识物记录展示
+```
+
+## 1.0.5（English · optional）
+
+```text
+What's new in this version:
+• Stability and experience improvements
+• Better photo-labeling history display
+```
+
 ## 1.0.4（简体中文 · 可粘贴）
 
 ```text
